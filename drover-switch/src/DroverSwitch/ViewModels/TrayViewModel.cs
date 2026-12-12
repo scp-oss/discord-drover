@@ -126,7 +126,7 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
 
     // ---------------------------------------------------------------- Telegram WS proxy
 
-    /// <summary>Toggle: runs the bundled tg-ws-proxy; when on, the popup shows "QR для телефона" and
+    /// <summary>Toggle: runs the Telegram proxy (through the active DroverSwitch proxy); when on, the popup shows "QR для телефона" and
     /// "Добавить в Telegram" at the top.</summary>
     public bool TgWsEnabled
     {
@@ -176,29 +176,26 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
             _settings.TgWsSecret = TgWsService.NewSecret();
             Save();
         }
-        TgWsService.Start(_settings.TgWsPort, _settings.TgWsSecret!, TgWsService.ParseWorkers(TgWsWorker));
+        TgWsService.Start(_settings.TgWsPort, _settings.TgWsSecret!, TelegramUpstream);
     }
 
-    /// <summary>Cloudflare Worker field: shows the built-in default until the user types their own;
-    /// clearing the field returns to the default. Applying restarts tg-ws-proxy.</summary>
-    public string TgWsWorker
+    /// <summary>Called by the Telegram proxy (background threads) for every new connection: the active profile's
+    /// proxy, read fresh so a switch or failover applies to the next connection; null = direct.</summary>
+    private ParsedProxy? TelegramUpstream()
     {
-        get => _settings.TgWsWorker ?? TgWsService.DefaultWorker;
-        set
+        for (var attempt = 0; attempt < 3; attempt++)
         {
-            var clean = string.Join(", ", TgWsService.ParseWorkers(value));
-            string? stored = clean.Length == 0 || clean == TgWsService.DefaultWorker ? null : clean;
-            if (stored == _settings.TgWsWorker)
+            try
             {
-                OnPropertyChanged(nameof(TgWsWorker));
-                return;
+                var name = _settings.ActiveProfileName;
+                var url = _settings.Profiles.ToArray()
+                    .FirstOrDefault(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase))?.ProxyUrl;
+                var parsed = ParsedProxy.Parse(url);
+                return parsed.IsSpecified ? parsed : null;
             }
-            _settings.TgWsWorker = stored;
-            Save();
-            OnPropertyChanged(nameof(TgWsWorker));
-            if (_settings.TgWsEnabled)
-                StartTgWs();
+            catch (InvalidOperationException) { /* list changed under us - read again */ }
         }
+        return null;
     }
 
     private void ShowTgQr()

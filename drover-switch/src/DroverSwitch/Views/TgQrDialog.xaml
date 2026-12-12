@@ -43,7 +43,7 @@
                     BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,10,0,0">
                 <StackPanel>
                     <TextBlock x:Name="FirewallText" FontSize="11" TextWrapping="Wrap" Foreground="#F2C46D"
-                               Text="Брандмауэр Windows может не пустить телефон: для tg-ws-proxy нет разрешающего правила." />
+                               Text="Брандмауэр Windows может не пустить телефон: для DroverSwitch нет разрешающего правила." />
                     <ui:Button x:Name="FirewallButton" Content="Разрешить в брандмауэре" MinHeight="0" Padding="12,6"
                                Margin="0,8,0,0" HorizontalAlignment="Left" Click="OnFirewallClick" />
                 </StackPanel>

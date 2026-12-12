@@ -83,13 +83,17 @@ With "Автопереключение" on, when the active config fails two che
 right away** - drover only reads `drover.ini` when Discord starts, so without the restart the switch did
 nothing until the user restarted Discord by hand.
 
-## Telegram через WebSocket (0.2.15)
+## Telegram через прокси DroverSwitch (0.2.22)
 
-A toggle at the top of the popup runs a bundled [Flowseal/tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy)
-(MIT) - a local MTProto proxy that carries Telegram's traffic over WebSocket, for networks where Telegram's
-own connections are blocked. The CI workflow builds the upstream CLI from a pinned commit (`TGWS_SHA`) into
-one `tg-ws-proxy.exe` and embeds it; DroverSwitch extracts it to `%APPDATA%\DroverSwitch\tg-ws-proxy\`,
-runs it hidden on port 1443 (all interfaces), restarts it if it dies and stops it on exit.
+A toggle at the top of the popup runs a local MTProto proxy built into DroverSwitch (`Services/TgMtprotoRelay.cs`)
+on port 1443, all interfaces. It reaches Telegram's data centers through the proxy that is active in DroverSwitch
+- for an HTTP proxy with `CONNECT <DC IP>:443`, the same way Discord goes - so nothing leaves the PC as SOCKS and
+no third-party relay is involved. A switch of the active proxy (or failover) applies to the next connection.
+Errors of the proxy (e.g. `407`) show in the status line.
+
+Up to 0.2.21 this was Flowseal/tg-ws-proxy with our Cloudflare Worker; it stopped working, so both are gone.
+Links already added in Telegram stay valid (same port, same `dd` secret); a leftover `tg-ws-proxy.exe` of an
+older version is stopped at start, and the firewall rule is re-created for DroverSwitch.exe.
 
 When it's on, two buttons appear at the top:
 
@@ -101,9 +105,9 @@ When it's on, two buttons appear at the top:
   Telegram Desktop, which offers to add the proxy (0.2.17).
 
 Windows Firewall (0.2.17): before the proxy first listens (toggle turned on; at app start only once), DroverSwitch checks for its inbound allow rule
-`DroverSwitch Telegram` (program `tg-ws-proxy.exe`, TCP, all profiles) and, if it's missing, adds it after one
+`DroverSwitch Telegram` (program `DroverSwitch.exe`, TCP, all profiles) and, if it's missing, adds it after one
 UAC prompt (DroverSwitch.exe re-runs itself elevated with `--tgws-firewall <path>`) - before the proxy first listens, so Windows' own "allow access" prompt doesn't appear. Rules
-Windows created for the exe are removed first (a dismissed prompt leaves a Block rule, which beats allow).
+Windows created for the program are removed first (a dismissed prompt leaves a Block rule, which beats allow).
 If the rule is still missing, the QR dialog shows a "Разрешить в брандмауэре" button. Access from the LAN is
 protected by the proxy secret.
 

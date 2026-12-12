@@ -14,16 +14,14 @@ permissions:
   contents: read
 
 env:
-  # Pinned upstream release. To update drover: change the tag, run the workflow once,
-  # copy the SHA-256 printed in the "Fetch upstream" step into DROVER_ZIP_SHA256, commit.
-  DROVER_REPO: hdrover/discord-drover
-  DROVER_TAG: "v0.9"
-  DROVER_ZIP_SHA256: "9bd4f5e27ccd0e195ea0ffc5822d3057d8aad700b44b97067ab91fdb67c861a1"
-  # Telegram WS proxy bundled into DroverSwitch (Services/TgWsService.cs): Flowseal/tg-ws-proxy (MIT),
-  # PINNED commit - the CLI (proxy.tg_ws_proxy:main) is built into one tg-ws-proxy.exe with PyInstaller.
-  # To update: change TGWS_SHA to a newer upstream commit, run the workflow, test, release.
-  TGWS_REPO: Flowseal/tg-ws-proxy
-  TGWS_SHA: "9f71904e1a4a282fd9e5044bbb71d59f4d30576b"
+  # Drover core (version.dll) - built from this repo's drover.dpr (upstream hdrover v0.9 + PR #84: Discord
+  # 1.0.9273+ updater takes its proxy from Internet Settings) and published as a release of this repo,
+  # PINNED by tag and SHA-256. drover-packet.bin in the zip is upstream v0.9's.
+  # To update: build drover.dproj (Delphi, Win64 Release), zip drover/version.dll + drover/drover-packet.bin,
+  # publish as a new drover-core-v* release, put its tag and SHA-256 here.
+  DROVER_REPO: scp-oss/discord-drover
+  DROVER_TAG: "drover-core-v0.9.1"
+  DROVER_ZIP_SHA256: "dda48401ac9762f1c905b13364b430f24cf4ec8d2978660308b3699b49d75534"
 
 jobs:
   build:
@@ -79,28 +77,6 @@ jobs:
           } else {
             Write-Warning "drover-packet.bin not found inside $($asset.name) - skipping, DroverInstaller will just not seed one"
           }
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Build tg-ws-proxy.exe (pinned Flowseal/tg-ws-proxy CLI)
-        shell: pwsh
-        run: |
-          Invoke-WebRequest -Uri "https://codeload.github.com/$env:TGWS_REPO/zip/$env:TGWS_SHA" -OutFile tgws.zip
-          Expand-Archive -Path tgws.zip -DestinationPath tgws-src
-          $src = (Get-ChildItem tgws-src -Directory | Select-Object -First 1).FullName
-          python -m pip install --upgrade pip
-          python -m pip install "$src" pyinstaller
-          # Thin entry point: only the CLI proxy, none of upstream's tray/GUI (customtkinter, pystray).
-          "from proxy.tg_ws_proxy import main`nif __name__ == '__main__':`n    main()" | Out-File -Encoding ascii tgws_entry.py
-          python -m PyInstaller --onefile --console --name tg-ws-proxy --collect-submodules proxy `
-            --exclude-module customtkinter --exclude-module pystray --exclude-module tkinter tgws_entry.py
-          if (-not (Test-Path dist/tg-ws-proxy.exe)) { throw "PyInstaller did not produce tg-ws-proxy.exe" }
-          dist/tg-ws-proxy.exe --help | Select-Object -First 3
-          New-Item -ItemType Directory -Force -Path drover-switch/src/DroverSwitch/Resources | Out-Null
-          Copy-Item dist/tg-ws-proxy.exe drover-switch/src/DroverSwitch/Resources/tg-ws-proxy.exe
-          Write-Host ("tg-ws-proxy.exe: {0:N1} MB" -f ((Get-Item dist/tg-ws-proxy.exe).Length / 1MB))
 
       - name: Restore
         run: dotnet restore drover-switch/DroverSwitch.sln
