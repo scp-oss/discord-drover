@@ -29,6 +29,31 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
     private DateTime _lastAllOfflineNotification = DateTime.MinValue;
     private bool _droverJustAutoInstalled;
     private bool _droverJustUpgraded;
+    private ProxyBridge? _bridge;
+
+    /// <summary>Local bridge for proxies with a login (see <see cref="ProxyBridge"/>); if its port is taken,
+    /// drover.ini gets the proxy URL as before.</summary>
+    private void StartBridge()
+    {
+        for (var port = _settings.BridgePort; port < _settings.BridgePort + 10; port++)
+        {
+            try
+            {
+                var b = new ProxyBridge(port, TelegramUpstream);
+                b.Start();
+                _bridge = b;
+                return;
+            }
+            catch { /* port busy - next */ }
+        }
+    }
+
+    /// <summary>What goes into drover.ini for a profile: the bridge for a proxy with a login, the URL itself otherwise.</summary>
+    private string IniProxyFor(ProxyProfile profile)
+    {
+        var p = ParsedProxy.Parse(profile.ProxyUrl);
+        return p.IsSpecified && p.IsAuth && _bridge is not null ? _bridge.Url : profile.ProxyUrl;
+    }
     private string? _downloadedSetupPath;
     private string? _pendingSetupUrl;
     private string? _pendingSetupTag;
@@ -61,6 +86,7 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
     {
         var isFirstRun = !SettingsStore.Exists();
         _settings = SettingsStore.Load();
+        StartBridge();
         EnsureDroverInstalledEverywhere();
         if (isFirstRun)
             ImportExistingDroverIniProxyIfAny();
@@ -307,7 +333,29 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
         ? "Discord запущен — новый прокси применится после перезапуска."
         : "Изменения применяются при следующем запуске Discord.";
 
-    public string DiscordStatusText => IsDiscordRunning ? "Запущен" : "Закрыт";
+    public string DiscordStatusText => (IsDiscordRunning ? "Запущен" : "Закрыт") + DiscordVersionSuffix();
+
+    /// <summary>" · 1.0.9273 · Phoenix": newest app-* version, and whether Discord 2.x's phoenix launcher is installed.</summary>
+    private static string DiscordVersionSuffix()
+    {
+        try
+        {
+            var dirs = DiscordLocator.FindDiscordDirs();
+            var app = dirs.Select(d => Path.GetFileName(d.TrimEnd('\\', '/')))
+                .Where(n => n.StartsWith("app-", StringComparison.OrdinalIgnoreCase))
+                .Select(n => n[4..])
+                .OrderByDescending(v => Version.TryParse(v, out var x) ? x : new Version(0, 0))
+                .FirstOrDefault();
+            var phoenix = dirs.Select(d => Path.GetDirectoryName(d.TrimEnd('\\', '/')))
+                .Where(b => b is not null).Distinct()
+                .Any(b => Directory.GetDirectories(b!, "phoenix-*").Length > 0);
+            return (app is null ? "" : $" · {app}") + (phoenix ? " · Phoenix" : "");
+        }
+        catch
+        {
+            return "";
+        }
+    }
 
     private bool _updateAvailable;
     public bool UpdateAvailable
@@ -847,7 +895,7 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
                 DroverInstaller.Uninstall(dir);
         }
 
-        DroverIniService.WriteProxyToAllDirs(allDirs, item.ProxyUrl);
+        DroverIniService.WriteProxyToAllDirs(allDirs, IniProxyFor(item.Model));
 
         if (discordClosed)
         {
@@ -909,34 +957,45 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
     /// replace an outdated DLL. Returns true if a folder Discord may already be running from was changed.</summary>
     private bool SyncDroverToNewDirs()
     {
-        var active = _settings.Profiles.FirstOrDefault(p =>
+        var active = _settings.Profiles.ToArray().FirstOrDefault(p =>
             p.Name.Equals(_settings.ActiveProfileName, StringComparison.OrdinalIgnoreCase));
-        var changed = false;
+        var expected = active is null ? null : IniProxyFor(active);
+        var changedDirs = new List<string>();
         foreach (var dir in DiscordLocator.FindDiscordDirs())
         {
             try
             {
-                if (DroverInstaller.UpgradeIfOutdated(dir))
-                    changed = true;
+                var changed = DroverInstaller.UpgradeIfOutdated(dir);
                 if (!File.Exists(Path.Combine(dir, DiscordLocator.DllFileName)) && DroverInstaller.EnsureInstalled(dir))
                     changed = true;
-                if (active is not null && DroverIniService.ReadProxy(dir) is null)
+                // missing drover.ini (new Discord folder) or the old login URL that has to go through the bridge now
+                if (expected is not null && (DroverIniService.ReadProxy(dir) ?? "").Trim() != expected)
                 {
-                    DroverIniService.WriteProxyToAllDirs(new[] { dir }, active.ProxyUrl);
+                    DroverIniService.WriteProxyToAllDirs(new[] { dir }, expected);
                     changed = true;
                 }
+                if (changed)
+                    changedDirs.Add(dir);
             }
             catch { /* folder being written by Discord's updater - next cycle */ }
         }
-        return changed;
+        // restart only when Discord is running from a changed folder: a fresh app-* that Discord's own updater
+        // is still filling must not be interrupted
+        return changedDirs.Count > 0 && DiscordLocator.GetRunningDiscordProcesses().Any(p =>
+        {
+            try { return changedDirs.Any(d => p.MainModule?.FileName?.StartsWith(d, StringComparison.OrdinalIgnoreCase) == true); }
+            catch { return false; }
+        });
     }
 
+    /// <summary>Drover DLL or drover.ini changed under a running Discord: restart it right away (it may be stuck
+    /// in "Update failed" with the old core - asking first would just leave it there).</summary>
     private void NotifyDroverUpdated()
     {
-        if (DiscordLocator.IsAnyDiscordRunning())
-            RestartPromptRequested?.Invoke();
-        else
-            NotificationRequested?.Invoke("Discord Drover обновлён.");
+        if (!DiscordLocator.IsAnyDiscordRunning())
+            return;
+        RestartDiscord(skipConfirm: true);
+        NotificationRequested?.Invoke("Discord Drover обновлён — Discord перезапущен.");
     }
 
     private async Task RunCheckCycleAsync()
@@ -1020,7 +1079,7 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
         foreach (var dir in DiscordLocator.FindDroverInstalledDirs(DiscordLocator.FindDiscordDirs()))
         {
             var existingProxy = DroverIniService.ReadProxy(dir);
-            if (string.IsNullOrWhiteSpace(existingProxy))
+            if (string.IsNullOrWhiteSpace(existingProxy) || existingProxy.StartsWith("http://127.0.0.1:"))
                 continue;
 
             var imported = new ProxyProfile { Name = "Текущий", ProxyUrl = existingProxy };

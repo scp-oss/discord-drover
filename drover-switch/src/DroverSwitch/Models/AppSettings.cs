@@ -16,6 +16,9 @@ public class AppSettings
     /// <summary>Telegram proxy (MTProto, out through the active proxy) for Telegram Desktop on this PC and phones on the same Wi-Fi.</summary>
     public bool TgWsEnabled { get; set; }
 
+    /// <summary>Port of the local bridge (127.0.0.1) that drover.ini points to for proxies with a login.</summary>
+    public int BridgePort { get; set; } = 31128;
+
     public int TgWsPort { get; set; } = 1443;
 
     /// <summary>32 hex chars, generated once on first enable - changing it would break proxies already

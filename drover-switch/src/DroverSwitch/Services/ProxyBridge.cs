@@ -1,0 +1,253 @@
+using System;
+using System.Buffers.Binary;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace DroverSwitch.Services;
+
+/// <summary>
+/// Local HTTP proxy without a password on 127.0.0.1, written into drover.ini instead of a proxy that needs a
+/// login. It adds Proxy-Authorization itself and forwards to the profile active in DroverSwitch (HTTP, or SOCKS5
+/// for CONNECT). Drover can only slip the password into requests that carry a User-Agent header, and Discord
+/// 1.0.9273+'s updater sends a bare CONNECT - with a login proxy it got 407 and Discord hung on
+/// "Update failed - retrying". Behind the bridge Drover always talks to a proxy without a password.
+/// </summary>
+public sealed class ProxyBridge : IDisposable
+{
+    private readonly TcpListener _listener;
+    private readonly TgMtprotoRelay.UpstreamProvider _upstream;
+    private readonly CancellationTokenSource _cts = new();
+
+    public int Port { get; }
+    public string? LastError { get; private set; }
+
+    public ProxyBridge(int port, TgMtprotoRelay.UpstreamProvider upstream)
+    {
+        Port = port;
+        _upstream = upstream;
+        _listener = new TcpListener(IPAddress.Loopback, port);
+    }
+
+    /// <summary>Value for drover.ini.</summary>
+    public string Url => $"http://127.0.0.1:{Port}";
+
+    public void Start()
+    {
+        _listener.Start(256);
+        _ = AcceptLoop();
+    }
+
+    public void Dispose()
+    {
+        _cts.Cancel();
+        try { _listener.Stop(); } catch { /* already stopped */ }
+    }
+
+    private async Task AcceptLoop()
+    {
+        while (!_cts.IsCancellationRequested)
+        {
+            TcpClient c;
+            try { c = await _listener.AcceptTcpClientAsync(_cts.Token); }
+            catch { break; }
+            _ = Handle(c);
+        }
+    }
+
+    private async Task Handle(TcpClient client)
+    {
+        using var _c = client;
+        client.NoDelay = true;
+        TcpClient? up = null;
+        try
+        {
+            var cs = client.GetStream();
+            var (head, rest) = await ReadHead(cs, _cts.Token);
+            if (head is null)
+                return;
+            var lines = head.Split("\r\n");
+            var first = lines[0].Split(' ');
+            if (first.Length < 3)
+                return;
+            var method = first[0];
+            var target = first[1];
+            var isConnect = method.Equals("CONNECT", StringComparison.OrdinalIgnoreCase);
+
+            var px = _upstream();
+            if (px is not { IsSpecified: true } p)
+            {
+                await Reply(cs, "502 Bad Gateway");
+                return;
+            }
+
+            up = new TcpClient { NoDelay = true };
+            using (var t = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token))
+            {
+                t.CancelAfter(TimeSpan.FromSeconds(15));
+                await up.ConnectAsync(p.Host, p.Port, t.Token);
+            }
+            var us = up.GetStream();
+
+            if (p.IsSocks5)
+            {
+                if (!isConnect || !TrySplitHostPort(target, out var host, out var port))
+                {
+                    await Reply(cs, "501 Not Implemented");
+                    return;
+                }
+                await Socks5Connect(us, p, host, port, _cts.Token);
+                await Reply(cs, "200 Connection Established");
+                if (rest.Length > 0)
+                    await us.WriteAsync(rest, _cts.Token);
+            }
+            else
+            {
+                var sb = new StringBuilder(lines[0]).Append("\r\n");
+                for (var i = 1; i < lines.Length; i++)
+                {
+                    var l = lines[i];
+                    if (l.Length == 0)
+                        continue;
+                    if (l.StartsWith("Proxy-Authorization:", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    // plain HTTP: one request per connection, so the next one can't go out without the header
+                    if (!isConnect && (l.StartsWith("Connection:", StringComparison.OrdinalIgnoreCase) ||
+                                       l.StartsWith("Proxy-Connection:", StringComparison.OrdinalIgnoreCase)))
+                        continue;
+                    sb.Append(l).Append("\r\n");
+                }
+                if (p.IsAuth)
+                    sb.Append("Proxy-Authorization: Basic ")
+                      .Append(Convert.ToBase64String(Encoding.UTF8.GetBytes(p.Login + ":" + p.Password))).Append("\r\n");
+                if (!isConnect)
+                    sb.Append("Connection: close\r\n");
+                sb.Append("\r\n");
+                await us.WriteAsync(Encoding.Latin1.GetBytes(sb.ToString()), _cts.Token);
+                if (rest.Length > 0)
+                    await us.WriteAsync(rest, _cts.Token);
+            }
+            LastError = null;
+
+            using var done = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
+            var a = Pump(cs, us, done.Token);
+            var b = Pump(us, cs, done.Token);
+            await Task.WhenAny(a, b);
+            done.Cancel();
+        }
+        catch (Exception ex)
+        {
+            LastError = ex.Message;
+        }
+        finally
+        {
+            up?.Dispose();
+        }
+    }
+
+    private static async Task<(string? Head, byte[] Body)> ReadHead(NetworkStream s, CancellationToken ct)
+    {
+        var buf = new byte[65536];
+        var n = 0;
+        using var t = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        t.CancelAfter(TimeSpan.FromSeconds(30));
+        while (n < buf.Length)
+        {
+            var r = await s.ReadAsync(buf.AsMemory(n), t.Token);
+            if (r <= 0)
+                return (null, Array.Empty<byte>());
+            n += r;
+            var end = IndexOfHeadEnd(buf, n);
+            if (end >= 0)
+                return (Encoding.Latin1.GetString(buf, 0, end), buf.AsSpan(end + 4, n - end - 4).ToArray());
+        }
+        return (null, Array.Empty<byte>());
+    }
+
+    private static int IndexOfHeadEnd(byte[] b, int n)
+    {
+        for (var i = 0; i + 3 < n; i++)
+            if (b[i] == '\r' && b[i + 1] == '\n' && b[i + 2] == '\r' && b[i + 3] == '\n')
+                return i;
+        return -1;
+    }
+
+    private static Task Reply(NetworkStream s, string status) =>
+        s.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {status}\r\n\r\n")).AsTask();
+
+    private static async Task Pump(NetworkStream from, NetworkStream to, CancellationToken ct)
+    {
+        var buf = new byte[32768];
+        try
+        {
+            while (true)
+            {
+                var n = await from.ReadAsync(buf, ct);
+                if (n <= 0) break;
+                await to.WriteAsync(buf.AsMemory(0, n), ct);
+            }
+        }
+        catch { /* closed */ }
+    }
+
+    private static bool TrySplitHostPort(string target, out string host, out int port)
+    {
+        host = "";
+        port = 0;
+        var i = target.LastIndexOf(':');
+        if (i <= 0 || !int.TryParse(target[(i + 1)..], out port))
+            return false;
+        host = target[..i].Trim('[', ']');
+        return host.Length > 0;
+    }
+
+    private static async Task Socks5Connect(NetworkStream s, ParsedProxy px, string host, int port, CancellationToken ct)
+    {
+        await s.WriteAsync(px.IsAuth ? new byte[] { 5, 2, 0, 2 } : new byte[] { 5, 1, 0 }, ct);
+        var r = new byte[2];
+        await s.ReadExactlyAsync(r, ct);
+        if (r[0] != 5 || r[1] == 0xff) throw new InvalidDataException("SOCKS5: метод отклонён");
+        if (r[1] == 2)
+        {
+            var u = Encoding.UTF8.GetBytes(px.Login);
+            var pw = Encoding.UTF8.GetBytes(px.Password);
+            var a = new byte[3 + u.Length + pw.Length];
+            a[0] = 1; a[1] = (byte)u.Length; u.CopyTo(a, 2); a[2 + u.Length] = (byte)pw.Length; pw.CopyTo(a, 3 + u.Length);
+            await s.WriteAsync(a, ct);
+            await s.ReadExactlyAsync(r, ct);
+            if (r[1] != 0) throw new InvalidDataException("SOCKS5: неверный логин");
+        }
+        byte[] req;
+        if (IPAddress.TryParse(host, out var ip))
+        {
+            var ab = ip.GetAddressBytes();
+            req = new byte[4 + ab.Length + 2];
+            req[3] = (byte)(ab.Length == 4 ? 1 : 4);
+            ab.CopyTo(req, 4);
+        }
+        else
+        {
+            var hb = Encoding.ASCII.GetBytes(host);
+            req = new byte[5 + hb.Length + 2];
+            req[3] = 3; req[4] = (byte)hb.Length;
+            hb.CopyTo(req, 5);
+        }
+        req[0] = 5; req[1] = 1;
+        BinaryPrimitives.WriteUInt16BigEndian(req.AsSpan(req.Length - 2), (ushort)port);
+        await s.WriteAsync(req, ct);
+        var resp = new byte[4];
+        await s.ReadExactlyAsync(resp, ct);
+        if (resp[1] != 0) throw new InvalidDataException($"SOCKS5: ошибка {resp[1]}");
+        var rest = resp[3] switch { 1 => 6, 4 => 18, 3 => -1, _ => throw new InvalidDataException("SOCKS5: ответ") };
+        if (rest < 0)
+        {
+            var l = new byte[1];
+            await s.ReadExactlyAsync(l, ct);
+            rest = l[0] + 2;
+        }
+        await s.ReadExactlyAsync(new byte[rest], ct);
+    }
+}
