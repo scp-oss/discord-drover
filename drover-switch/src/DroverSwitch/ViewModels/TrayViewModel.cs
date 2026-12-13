@@ -66,7 +66,7 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
     public event Action<ProxyProfile?>? EditProfileRequested;
     public event Action? AddProfilesRequested;
     public event Action? RestartPromptRequested;
-    /// <summary>TrayPopup shows the QR dialog for this LAN tg://proxy link.</summary>
+    /// <summary>TrayPopup shows the QR dialog for this LAN tg://socks link.</summary>
     public event Action<IReadOnlyList<TgWsService.LanCandidate>, string>? TgQrRequested;
 
     public RelayCommand ActivateProfileCommand { get; }
@@ -250,7 +250,7 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(TgWsStatusText));
     }
 
-    /// <summary>tg://proxy for Telegram Desktop on this PC - with the PC's LAN address (same proxy as on the
+    /// <summary>tg://socks for Telegram Desktop on this PC - with the PC's LAN address (same proxy as on the
     /// phones), 127.0.0.1 only when there's no LAN.</summary>
     private void AddToTelegram()
     {
@@ -260,7 +260,7 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
         }
         catch
         {
-            MessageBox.Show("Не удалось открыть ссылку tg://proxy — установлен ли Telegram Desktop?\n\n" + TgWsService.DesktopLink,
+            MessageBox.Show("Не удалось открыть ссылку tg://socks — установлен ли Telegram Desktop?\n\n" + TgWsService.DesktopLink,
                 "Telegram", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }

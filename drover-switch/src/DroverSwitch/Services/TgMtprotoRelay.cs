@@ -12,6 +12,11 @@ using System.Threading.Tasks;
 namespace DroverSwitch.Services;
 
 /// <summary>
+/// Local proxy for Telegram on one port, two protocols told apart by the first byte:
+/// SOCKS5 (0x05; login "tg", password = the secret) - plain byte forwarding, no extra encryption on this local
+/// hop, and the client picks the Telegram address itself (media/CDN DCs included). New links use this.
+/// MTProto (anything else) - kept so proxies already added in Telegram keep working. Described below:
+///
 /// Local MTProto proxy for Telegram (PC and phones on the same Wi-Fi) that reaches Telegram's data centers
 /// through the proxy that is active in DroverSwitch - an HTTP proxy via CONNECT (what Discord uses too), so no
 /// third-party relay (Cloudflare Worker, tg-ws-proxy) is involved. Telegram clients keep the same
@@ -36,6 +41,8 @@ public sealed class TgMtprotoRelay : IDisposable
     private static readonly uint[] KnownTags = { 0xdddddddd, 0xeeeeeeee, 0xefefefef };
 
     private readonly byte[] _secret;
+    private readonly byte[] _socksPassword;
+    public const string SocksUser = "tg";
     private readonly UpstreamProvider _upstream;
     private readonly TcpListener _listener;
     private readonly CancellationTokenSource _cts = new();
@@ -49,6 +56,7 @@ public sealed class TgMtprotoRelay : IDisposable
         _secret = Convert.FromHexString(secretHex);
         if (_secret.Length != 16)
             throw new ArgumentException("secret must be 32 hex chars");
+        _socksPassword = Encoding.ASCII.GetBytes(secretHex);
         _upstream = upstream;
         _listener = new TcpListener(listen, port);
     }
@@ -95,7 +103,26 @@ public sealed class TgMtprotoRelay : IDisposable
             using (var t = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token))
             {
                 t.CancelAfter(TimeSpan.FromSeconds(15));
-                await cs.ReadExactlyAsync(init, t.Token);
+                await cs.ReadExactlyAsync(init.AsMemory(0, 1), t.Token);
+                if (init[0] == 5)
+                {
+                    dc = await SocksHandshake(cs, t.Token);
+                    if (dc is null)
+                        return;
+                }
+                else
+                    await cs.ReadExactlyAsync(init.AsMemory(1, 63), t.Token);
+            }
+            if (dc is not null)
+            {
+                SetError(null);
+                var dstream = dc.GetStream();
+                using var both = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
+                var a = Raw(cs, dstream, both.Token);
+                var b = Raw(dstream, cs, both.Token);
+                await Task.WhenAny(a, b);
+                both.Cancel();
+                return;
             }
 
             // client side ciphers
@@ -144,6 +171,95 @@ public sealed class TgMtprotoRelay : IDisposable
         {
             dc?.Dispose();
         }
+    }
+
+    /// <summary>SOCKS5 server handshake (RFC 1928/1929): username/password required, password = secret, any
+    /// username; CONNECT only. Returns the upstream connection, or null after a refusal was sent.</summary>
+    private async Task<TcpClient?> SocksHandshake(NetworkStream cs, CancellationToken ct)
+    {
+        var b = new byte[256];
+        await cs.ReadExactlyAsync(b.AsMemory(0, 1), ct);
+        int nMethods = b[0];
+        await cs.ReadExactlyAsync(b.AsMemory(0, nMethods), ct);
+        if (Array.IndexOf(b, (byte)2, 0, nMethods) < 0)
+        {
+            await cs.WriteAsync(new byte[] { 5, 0xff }, ct);
+            return null;
+        }
+        await cs.WriteAsync(new byte[] { 5, 2 }, ct);
+
+        await cs.ReadExactlyAsync(b.AsMemory(0, 2), ct);            // ver 1, username length
+        await cs.ReadExactlyAsync(b.AsMemory(0, b[1]), ct);         // username - not checked
+        await cs.ReadExactlyAsync(b.AsMemory(0, 1), ct);
+        int plen = b[0];
+        await cs.ReadExactlyAsync(b.AsMemory(0, plen), ct);
+        if (!CryptographicOperations.FixedTimeEquals(b.AsSpan(0, plen), _socksPassword))
+        {
+            await cs.WriteAsync(new byte[] { 1, 1 }, ct);
+            return null;
+        }
+        await cs.WriteAsync(new byte[] { 1, 0 }, ct);
+
+        await cs.ReadExactlyAsync(b.AsMemory(0, 4), ct);            // ver, cmd, rsv, atyp
+        var cmd = b[1];
+        string host;
+        switch (b[3])
+        {
+            case 1:
+                await cs.ReadExactlyAsync(b.AsMemory(0, 4), ct);
+                host = new IPAddress(b.AsSpan(0, 4)).ToString();
+                break;
+            case 4:
+                await cs.ReadExactlyAsync(b.AsMemory(0, 16), ct);
+                host = new IPAddress(b.AsSpan(0, 16)).ToString();
+                break;
+            case 3:
+                await cs.ReadExactlyAsync(b.AsMemory(0, 1), ct);
+                int len = b[0];
+                await cs.ReadExactlyAsync(b.AsMemory(0, len), ct);
+                host = Encoding.ASCII.GetString(b, 0, len);
+                break;
+            default:
+                await cs.WriteAsync(new byte[] { 5, 8, 0, 1, 0, 0, 0, 0, 0, 0 }, ct);
+                return null;
+        }
+        await cs.ReadExactlyAsync(b.AsMemory(0, 2), ct);
+        int port = BinaryPrimitives.ReadUInt16BigEndian(b);
+        if (cmd != 1)
+        {
+            await cs.WriteAsync(new byte[] { 5, 7, 0, 1, 0, 0, 0, 0, 0, 0 }, ct);
+            return null;
+        }
+
+        TcpClient up;
+        try
+        {
+            up = await ConnectDc(host, port);
+        }
+        catch (Exception ex)
+        {
+            if (ex is InvalidDataException or SocketException)
+                SetError(ex.Message);
+            await cs.WriteAsync(new byte[] { 5, 5, 0, 1, 0, 0, 0, 0, 0, 0 }, ct);
+            return null;
+        }
+        await cs.WriteAsync(new byte[] { 5, 0, 0, 1, 0, 0, 0, 0, 0, 0 }, ct);
+        return up;
+    }
+
+    private static async Task Raw(NetworkStream from, NetworkStream to, CancellationToken ct)
+    {
+        var buf = new byte[65536];
+        try
+        {
+            while (true)
+            {
+                var n = await from.ReadAsync(buf, ct);
+                if (n <= 0) break;
+                await to.WriteAsync(buf.AsMemory(0, n), ct);
+            }
+        }
+        catch { /* closed */ }
     }
 
     private static async Task Pump(NetworkStream from, NetworkStream to, AesCtr dec, AesCtr enc, CancellationToken ct)
@@ -210,7 +326,8 @@ public sealed class TgMtprotoRelay : IDisposable
 
     private static async Task HttpConnect(NetworkStream s, ParsedProxy px, string ip, int port, CancellationToken ct)
     {
-        var sb = new StringBuilder($"CONNECT {ip}:{port} HTTP/1.1\r\nHost: {ip}:{port}\r\n");
+        var hp = ip.Contains(':') ? $"[{ip}]:{port}" : $"{ip}:{port}";
+        var sb = new StringBuilder($"CONNECT {hp} HTTP/1.1\r\nHost: {hp}\r\n");
         if (px.IsAuth)
             sb.Append("Proxy-Authorization: Basic ")
               .Append(Convert.ToBase64String(Encoding.UTF8.GetBytes(px.Login + ":" + px.Password))).Append("\r\n");
@@ -250,10 +367,23 @@ public sealed class TgMtprotoRelay : IDisposable
             await s.ReadExactlyAsync(r, ct);
             if (r[1] != 0) throw new InvalidDataException("SOCKS5: неверный логин");
         }
-        var req = new byte[10];
-        req[0] = 5; req[1] = 1; req[3] = 1;
-        IPAddress.Parse(ip).GetAddressBytes().CopyTo(req, 4);
-        BinaryPrimitives.WriteUInt16BigEndian(req.AsSpan(8), (ushort)port);
+        byte[] req;
+        if (IPAddress.TryParse(ip, out var addr))
+        {
+            var ab = addr.GetAddressBytes();
+            req = new byte[6 + ab.Length];
+            req[3] = (byte)(ab.Length == 4 ? 1 : 4);
+            ab.CopyTo(req, 4);
+        }
+        else
+        {
+            var nb = Encoding.ASCII.GetBytes(ip);
+            req = new byte[7 + nb.Length];
+            req[3] = 3; req[4] = (byte)nb.Length;
+            nb.CopyTo(req, 5);
+        }
+        req[0] = 5; req[1] = 1;
+        BinaryPrimitives.WriteUInt16BigEndian(req.AsSpan(req.Length - 2), (ushort)port);
         await s.WriteAsync(req, ct);
         var resp = new byte[10];
         await s.ReadExactlyAsync(resp.AsMemory(0, 4), ct);
@@ -279,9 +409,11 @@ public sealed class TgMtprotoRelay : IDisposable
     private sealed class AesCtr
     {
         private readonly ICryptoTransform _ecb;
+        private const int Batch = 4096;
         private readonly byte[] _counter = new byte[16];
-        private readonly byte[] _stream = new byte[16];
-        private int _pos = 16;
+        private readonly byte[] _counters = new byte[Batch];
+        private readonly byte[] _stream = new byte[Batch];
+        private int _pos = Batch;
 
         public AesCtr(byte[] key, ReadOnlySpan<byte> iv)
         {
@@ -297,15 +429,23 @@ public sealed class TgMtprotoRelay : IDisposable
 
         public void Transform(Span<byte> data)
         {
-            for (var i = 0; i < data.Length; i++)
+            var i = 0;
+            while (i < data.Length)
             {
-                if (_pos == 16)
+                if (_pos == Batch)
                 {
-                    _ecb.TransformBlock(_counter, 0, 16, _stream, 0);
-                    for (var j = 15; j >= 0 && ++_counter[j] == 0; j--) { }
+                    for (var k = 0; k < Batch; k += 16)
+                    {
+                        Buffer.BlockCopy(_counter, 0, _counters, k, 16);
+                        for (var j = 15; j >= 0 && ++_counter[j] == 0; j--) { }
+                    }
+                    _ecb.TransformBlock(_counters, 0, Batch, _stream, 0);
                     _pos = 0;
                 }
-                data[i] ^= _stream[_pos++];
+                var n = Math.Min(Batch - _pos, data.Length - i);
+                for (var k = 0; k < n; k++) data[i + k] ^= _stream[_pos + k];
+                _pos += n;
+                i += n;
             }
         }
     }

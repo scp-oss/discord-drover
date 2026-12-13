@@ -42,9 +42,10 @@ public static class TgWsService
 
     public static string NewSecret() => Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
 
-    /// <summary>tg://proxy link; "dd" = random-padding obfuscation (what tg-ws-proxy itself prints).</summary>
+    /// <summary>tg://socks link: plain SOCKS5 to DroverSwitch (login tg, password = secret) - no extra encryption
+    /// on the local hop. The same port still accepts the old tg://proxy (MTProto dd+secret) links.</summary>
     public static string Link(string host, int port, string secret) =>
-        $"tg://proxy?server={host}&port={port}&secret=dd{secret}";
+        $"tg://socks?server={host}&port={port}&user={TgMtprotoRelay.SocksUser}&pass={secret}";
 
     public static string LocalLink => Link("127.0.0.1", _port, _secret);
 
