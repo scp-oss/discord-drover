@@ -42,6 +42,12 @@ public partial class App : Application
         // different user on a shared machine from running their own.
         var uninstall = Array.IndexOf(e.Args, ShellIntegration.UninstallArg) >= 0;
         _singleInstanceMutex = new Mutex(initiallyOwned: true, "DroverSwitch-SingleInstance", out var createdNew);
+        // "Перезапустить" from the tray menu: the old copy is exiting right now - wait for it instead of bowing out.
+        if (!createdNew && Array.IndexOf(e.Args, TrayViewModel.RestartArg) >= 0)
+        {
+            try { createdNew = _singleInstanceMutex.WaitOne(TimeSpan.FromSeconds(20)); }
+            catch (AbandonedMutexException) { createdNew = true; }
+        }
         if (!createdNew)
         {
             // Start menu / desktop shortcut clicked while already running: open the running copy's window
@@ -175,6 +181,7 @@ public partial class App : Application
                 openMenuItem,
                 addMenuItem,
                 new MenuItem { Header = "Проверить обновления", Command = _viewModel.CheckUpdatesNowCommand },
+                new MenuItem { Header = "Перезапустить Discord Drover", Command = _viewModel.RestartSelfCommand },
                 new Separator(),
                 new MenuItem { Header = "Удалить Discord Drover", Command = _viewModel.UninstallCommand },
                 new Separator(),

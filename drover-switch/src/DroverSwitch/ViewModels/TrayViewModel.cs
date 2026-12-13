@@ -114,6 +114,7 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
         ApplyUpdateCommand = new RelayCommand(_ => ApplyUpdate());
         CheckUpdatesNowCommand = new RelayCommand(async _ => await CheckUpdatesNowAsync());
         ExitCommand = new RelayCommand(_ => Application.Current.Shutdown());
+        RestartSelfCommand = new RelayCommand(_ => RestartSelf());
         ShowTgQrCommand = new RelayCommand(_ => ShowTgQr());
         AddToTelegramCommand = new RelayCommand(_ => AddToTelegram());
         SelectBrowserCommand = new RelayCommand(p =>
@@ -742,6 +743,28 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
     }
 
     public RelayCommand ClearDiscordCacheCommand { get; }
+    public RelayCommand RestartSelfCommand { get; }
+
+    public const string RestartArg = "--restart";
+
+    /// <summary>Tray menu "Перезапустить Discord Drover": starts a new copy with --restart (it waits until
+    /// this one has released the single-instance lock and the bridge port) and exits.</summary>
+    private void RestartSelf()
+    {
+        var exe = Environment.ProcessPath;
+        if (string.IsNullOrEmpty(exe))
+            return;
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe, RestartArg) { UseShellExecute = false });
+        }
+        catch
+        {
+            MessageBox.Show("Не удалось перезапустить Discord Drover.", "Discord Drover", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
+        Application.Current.Shutdown();
+    }
 
     /// <summary>♻ in the Discord card: closes Discord, deletes its Chromium caches (login and settings stay),
     /// starts it again if it was running.</summary>
