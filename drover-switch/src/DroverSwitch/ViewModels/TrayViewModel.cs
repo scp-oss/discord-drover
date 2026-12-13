@@ -227,45 +227,78 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
         catch { /* no browser registered */ }
     }
 
-    /// <summary>Hands the proxy to X Swift: opens the bridge's local page in the default browser; X Swift's content
-    /// script reads the &lt;meta name="xswift-handoff"&gt; there, asks the user and adds the profile. What is handed over
-    /// is the bridge (http://127.0.0.1:port, no password): the browser follows whatever proxy DroverSwitch has
-    /// active, and the real proxy's login never leaves DroverSwitch.</summary>
+    // One-time code for the hand-off page: the page carries proxy logins/passwords, so it is served once,
+    // for 2 minutes after the button was pressed - another local process can't just read it off the bridge.
+    private readonly object _xswiftLock = new();
+    private string? _xswiftNonce;
+    private DateTime _xswiftNonceUntil;
+
+    /// <summary>Hands DroverSwitch's proxies to X Swift as plain configurations (scheme, host, port, login,
+    /// password): opens the bridge's local page in the selected browser; X Swift's content script reads
+    /// &lt;meta name="xswift-handoff"&gt; there, asks the user and adds the profiles.</summary>
     private void SendProxyToXSwift()
     {
         if (_bridge is null)
         {
-            MessageBox.Show("Локальный мост DroverSwitch не запущен — нечего передать.", "X Swift",
+            MessageBox.Show("Локальный мост DroverSwitch не запущен — страницу передачи открыть нечем.", "X Swift",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
-        var url = _bridge.Url + "/xswift?n=" + Guid.NewGuid().ToString("N");
+        if (!_settings.Profiles.Any(p => ParsedProxy.Parse(p.ProxyUrl).IsSpecified))
+        {
+            MessageBox.Show("В DroverSwitch нет прокси — передавать нечего.", "X Swift",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        string nonce;
+        lock (_xswiftLock)
+        {
+            nonce = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+            _xswiftNonce = nonce;
+            _xswiftNonceUntil = DateTime.UtcNow.AddMinutes(2);
+        }
+        var url = _bridge.Url + "/xswift?n=" + nonce;
         if (SelectedBrowser is { } b) b.Open(url); else OpenUrl(url);
     }
 
     private string? XSwiftPage(string path)
     {
-        if (!_settings.XSwiftEnabled || _bridge is null || !(path == "/xswift" || path.StartsWith("/xswift?", StringComparison.Ordinal)))
+        if (!_settings.XSwiftEnabled || !(path == "/xswift" || path.StartsWith("/xswift?", StringComparison.Ordinal)))
             return null;
-        var nonce = path.Contains("n=") ? path[(path.IndexOf("n=", StringComparison.Ordinal) + 2)..] : "";
-        nonce = new string(nonce.Where(char.IsLetterOrDigit).Take(64).ToArray());
-        var payload = System.Text.Json.JsonSerializer.Serialize(new
+        var i = path.IndexOf("n=", StringComparison.Ordinal);
+        var given = i < 0 ? "" : new string(path[(i + 2)..].TakeWhile(char.IsLetterOrDigit).ToArray());
+        bool ok;
+        lock (_xswiftLock)
         {
-            v = 1, source = "DroverSwitch", proxy = _bridge.Url, label = "DroverSwitch", nonce,
-        });
+            ok = _xswiftNonce is not null && DateTime.UtcNow <= _xswiftNonceUntil &&
+                 System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+                     System.Text.Encoding.ASCII.GetBytes(given), System.Text.Encoding.ASCII.GetBytes(_xswiftNonce));
+            if (ok)
+                _xswiftNonce = null; // one use
+        }
+        const string head = "<!doctype html><html lang=\"ru\"><head><meta charset=\"utf-8\"><title>DroverSwitch → X Swift</title>";
+        const string style = "<style>body{font:15px system-ui,sans-serif;background:#111827;color:#e5e7eb;display:grid;place-items:center;min-height:90vh}" +
+                             "main{max-width:540px;padding:28px;border-radius:14px;background:#1f2937}a{color:#8fb0ff}</style></head>";
+        var stores = $"Установить X Swift: <a href=\"{XSwiftChromeStoreUrl}\">Chrome</a> · <a href=\"{XSwiftFirefoxStoreUrl}\">Firefox</a>.";
+        if (!ok)
+            return head + style + "<body><main><h2>Ссылка устарела</h2><p>Эта страница открывается один раз. " +
+                   "Нажмите «Передать прокси» в DroverSwitch ещё раз.</p></main></body></html>";
+
+        var active = _settings.ActiveProfileName;
+        var proxies = _settings.Profiles
+            .Where(p => ParsedProxy.Parse(p.ProxyUrl).IsSpecified)
+            .OrderByDescending(p => string.Equals(p.Name, active, StringComparison.OrdinalIgnoreCase))
+            .Select(p => new { label = p.Name, url = p.ProxyUrl, active = string.Equals(p.Name, active, StringComparison.OrdinalIgnoreCase) })
+            .ToList();
+        var payload = System.Text.Json.JsonSerializer.Serialize(new { v = 2, source = "DroverSwitch", proxies });
         var attr = System.Net.WebUtility.HtmlEncode(payload);
-        return $$"""
-<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>DroverSwitch → X Swift</title>
-<meta name="xswift-handoff" content="{{attr}}">
-<style>body{font:15px system-ui,sans-serif;background:#111827;color:#e5e7eb;display:grid;place-items:center;min-height:90vh}
-main{max-width:520px;padding:28px;border-radius:14px;background:#1f2937}a{color:#8fb0ff}</style></head>
-<body><main><h2>Передача прокси в X Swift</h2>
-<p id="s">X Swift должен спросить, добавить ли прокси «DroverSwitch» ({{System.Net.WebUtility.HtmlEncode(_bridge.Url)}}).</p>
-<p>Если ничего не появилось — X Swift не установлен в этом браузере или его версия ещё не умеет принимать прокси от DroverSwitch.
-Установить: <a href="{{XSwiftChromeStoreUrl}}">Chrome</a> · <a href="{{XSwiftFirefoxStoreUrl}}">Firefox</a>.</p>
-<p>Прокси передаётся через локальный мост DroverSwitch: браузер будет ходить через тот прокси, что выбран в DroverSwitch, пароль от него в браузер не попадает.</p>
-</main></body></html>
-""";
+        return head + $"<meta name=\"xswift-handoff\" content=\"{attr}\">" + style +
+               "<body><main><h2>Передача прокси в X Swift</h2>" +
+               $"<p id=\"s\">X Swift должен спросить, добавить ли прокси из DroverSwitch ({proxies.Count}).</p>" +
+               "<p>Если ничего не появилось — X Swift не установлен в этом браузере или его версия ещё не умеет принимать прокси от DroverSwitch. " +
+               stores + "</p>" +
+               "<p>Прокси передаются как обычные настройки (адрес, порт, логин и пароль) — дальше X Swift работает с ними сам, без DroverSwitch.</p>" +
+               "</main></body></html>";
     }
 
     // ---------------------------------------------------------------- Telegram WS proxy
