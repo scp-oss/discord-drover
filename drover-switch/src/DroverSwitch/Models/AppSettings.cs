@@ -19,6 +19,9 @@ public class AppSettings
     /// <summary>Port of the local bridge (127.0.0.1) that drover.ini points to for proxies with a login.</summary>
     public int BridgePort { get; set; } = 31128;
 
+    /// <summary>X Swift (our browser extension) block: store links and "передать прокси".</summary>
+    public bool XSwiftEnabled { get; set; }
+
     public int TgWsPort { get; set; } = 1443;
 
     /// <summary>32 hex chars, generated once on first enable - changing it would break proxies already

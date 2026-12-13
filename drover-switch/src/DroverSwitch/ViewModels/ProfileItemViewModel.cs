@@ -46,6 +46,20 @@ public class ProfileItemViewModel : INotifyPropertyChanged
         }
     }
 
+    private bool _tgReachable;
+    /// <summary>Telegram DCs reachable through this proxy (checked only while the Telegram module is on).</summary>
+    public bool TgReachable
+    {
+        get => _tgReachable;
+        set
+        {
+            if (_tgReachable == value)
+                return;
+            _tgReachable = value;
+            OnPropertyChanged();
+        }
+    }
+
     private long? _latencyMs;
     public long? LatencyMs
     {

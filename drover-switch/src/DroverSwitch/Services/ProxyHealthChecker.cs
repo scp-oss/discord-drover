@@ -51,6 +51,75 @@ public static class ProxyHealthChecker
         }
     }
 
+    // Telegram data centers (DC2, DC4) - reachable through the proxy = the Telegram module will work over it.
+    private static readonly string[] TelegramProbeIps = { "149.154.167.51", "149.154.167.91" };
+
+    /// <summary>Whether a TCP tunnel to a Telegram DC opens through this proxy (HTTP CONNECT 2xx / SOCKS5 success,
+    /// with login when the URL has one). Any of the probed DCs is enough.</summary>
+    public static async Task<bool> CheckTelegramAsync(string proxyUrl, CancellationToken ct = default)
+    {
+        ParsedProxy proxy;
+        try { proxy = ParsedProxy.Parse(proxyUrl); }
+        catch { return false; }
+        foreach (var ip in TelegramProbeIps)
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(Timeout);
+            try
+            {
+                using var tcp = new TcpClient();
+                if (!proxy.IsSpecified)
+                {
+                    await tcp.ConnectAsync(ip, 443, cts.Token);
+                    return true;
+                }
+                await tcp.ConnectAsync(proxy.Host, proxy.Port, cts.Token);
+                var s = tcp.GetStream();
+                if (proxy.IsSocks5 ? await Socks5TunnelAsync(s, proxy, ip, cts.Token) : await HttpTunnelAsync(s, proxy, ip, cts.Token))
+                    return true;
+            }
+            catch { /* next DC */ }
+        }
+        return false;
+    }
+
+    private static async Task<bool> HttpTunnelAsync(NetworkStream s, ParsedProxy proxy, string ip, CancellationToken ct)
+    {
+        var sb = new StringBuilder($"CONNECT {ip}:443 HTTP/1.1\r\nHost: {ip}:443\r\n");
+        if (proxy.IsAuth)
+            sb.Append("Proxy-Authorization: Basic ")
+              .Append(Convert.ToBase64String(Encoding.UTF8.GetBytes($"{proxy.Login}:{proxy.Password}"))).Append("\r\n");
+        sb.Append("\r\n");
+        await s.WriteAsync(Encoding.ASCII.GetBytes(sb.ToString()), ct);
+        var parts = (await ReadLineAsync(s, ct)).Split(' ', 3);
+        return parts.Length >= 2 && parts[1].StartsWith('2');
+    }
+
+    private static async Task<bool> Socks5TunnelAsync(NetworkStream s, ParsedProxy proxy, string ip, CancellationToken ct)
+    {
+        await s.WriteAsync(proxy.IsAuth ? new byte[] { 5, 2, 0, 2 } : new byte[] { 5, 1, 0 }, ct);
+        var m = await ReadExactAsync(s, 2, ct);
+        if (m[0] != 5 || m[1] == 0xff)
+            return false;
+        if (m[1] == 2)
+        {
+            var u = Encoding.UTF8.GetBytes(proxy.Login);
+            var p = Encoding.UTF8.GetBytes(proxy.Password);
+            var a = new byte[3 + u.Length + p.Length];
+            a[0] = 1; a[1] = (byte)u.Length; u.CopyTo(a, 2); a[2 + u.Length] = (byte)p.Length; p.CopyTo(a, 3 + u.Length);
+            await s.WriteAsync(a, ct);
+            if ((await ReadExactAsync(s, 2, ct))[1] != 0)
+                return false;
+        }
+        var req = new byte[10];
+        req[0] = 5; req[1] = 1; req[3] = 1;
+        System.Net.IPAddress.Parse(ip).GetAddressBytes().CopyTo(req, 4);
+        req[8] = 443 >> 8; req[9] = 443 & 0xff;
+        await s.WriteAsync(req, ct);
+        var r = await ReadExactAsync(s, 2, ct);
+        return r[0] == 5 && r[1] == 0;
+    }
+
     private static async Task<bool> CheckDirectAsync(CancellationToken ct)
     {
         using var tcp = new TcpClient();

@@ -47,6 +47,8 @@
         <Geometry x:Key="IcoQr">M4,4 L10,4 L10,10 L4,10 Z M14,4 L20,4 L20,10 L14,10 Z M4,14 L10,14 L10,20 L4,20 Z M14,14 L16,14 L16,16 L14,16 Z M18,18 L20,18 L20,20 L18,20 Z M18,14 L20,14 M14,19 L15,19</Geometry>
         <Geometry x:Key="IcoLink">M10,14 L14,10 M8.5,12.5 L6.5,14.5 A3.5,3.5 0 0 0 11.5,19.5 L13.5,17.5 M15.5,11.5 L17.5,9.5 A3.5,3.5 0 0 0 12.5,4.5 L10.5,6.5</Geometry>
         <Geometry x:Key="IcoPower">M12,3 L12,12 M7,6.3 A8,8 0 1 0 17,6.3</Geometry>
+        <Geometry x:Key="IcoGlobe">M12,3 A9,9 0 1 0 12,21 A9,9 0 1 0 12,3 Z M3,12 L21,12 M12,3 Q7,12 12,21 M12,3 Q17,12 12,21</Geometry>
+        <Geometry x:Key="IcoSend">M4,12 L20,4 L14,20 L11,13 Z M11,13 L20,4</Geometry>
         <Geometry x:Key="IcoPlay">M8,5 L19,12 L8,19 Z</Geometry>
         <Geometry x:Key="IcoTelegram">M21,4 L3,11.5 L9.5,13.5 L11.5,20 L14.5,16 L19,19.5 Z M9.5,13.5 L21,4</Geometry>
         <Geometry x:Key="IcoDiscord">M7,7 Q12,5.5 17,7 Q20,11 20,16 Q18,18 15.5,18.5 L14.5,16.5 Q12,17.2 9.5,16.5 L8.5,18.5 Q6,18 4,16 Q4,11 7,7 Z M9.5,12 L9.5,12.5 M14.5,12 L14.5,12.5</Geometry>
@@ -122,6 +124,7 @@
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
@@ -247,8 +250,15 @@
                                 </StackPanel>
 
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="14"
-                                               Foreground="{StaticResource TextPrimaryBrush}" />
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="14"
+                                                   Foreground="{StaticResource TextPrimaryBrush}" />
+                                        <Viewbox Width="14" Height="14" Margin="7,1,0,0" VerticalAlignment="Center"
+                                                 ToolTip="Telegram через этот прокси доступен"
+                                                 Visibility="{Binding TgReachable, Converter={StaticResource BoolToVis}}">
+                                            <Canvas Width="24" Height="24"><Path Style="{StaticResource Ico}" Data="{StaticResource IcoTelegram}" Stroke="#2AABEE" /></Canvas>
+                                        </Viewbox>
+                                    </StackPanel>
                                     <TextBlock Text="{Binding MaskedUrl}" FontSize="11" TextTrimming="CharacterEllipsis"
                                                Foreground="{StaticResource TextSecondaryBrush}" Margin="0,1,0,0" />
                                 </StackPanel>
@@ -406,6 +416,75 @@
                     </StackPanel>
                 </Border>
             </Grid>
+
+            <!-- X SWIFT: our browser extension - store links and handing the proxy over -->
+            <Border Grid.Row="6" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource SurfaceBorderBrush}"
+                    BorderThickness="1" CornerRadius="10" Padding="10" Margin="0,8,0,0">
+                <StackPanel>
+                    <Grid Height="22">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Viewbox Width="16" Height="16"><Canvas Width="24" Height="24"><Path Style="{StaticResource Ico}" Data="{StaticResource IcoGlobe}" Stroke="#34D399" /></Canvas></Viewbox>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="7,0,0,0">
+                            <TextBlock Text="X Swift" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"
+                                       Foreground="{StaticResource TextPrimaryBrush}" />
+                            <TextBlock Text="  прокси в браузере" FontSize="11" VerticalAlignment="Center"
+                                       Foreground="{StaticResource TextSecondaryBrush}" />
+                        </StackPanel>
+                        <ui:ToggleSwitch Grid.Column="2" IsChecked="{Binding XSwiftEnabled}" />
+                    </Grid>
+                    <!-- installed browsers: the default one first and selected (blue); actions below go to the selected one -->
+                    <ItemsControl ItemsSource="{Binding Browsers}" Margin="0,8,0,0"
+                                  Visibility="{Binding XSwiftEnabled, Converter={StaticResource BoolToVis}}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="{x:Type vm:BrowserItemViewModel}">
+                                <Button Command="{Binding DataContext.SelectBrowserCommand, RelativeSource={RelativeSource AncestorType={x:Type ui:FluentWindow}}}"
+                                        CommandParameter="{Binding}" ToolTip="{Binding Hint}" Margin="0,0,6,6" Padding="0"
+                                        HorizontalAlignment="Left" Width="40" Height="34">
+                                    <Button.Style>
+                                        <Style TargetType="Button" BasedOn="{StaticResource BoxBtn}">
+                                            <Setter Property="Height" Value="34" />
+                                            <Setter Property="Width" Value="40" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                    <Setter Property="Background" Value="{StaticResource AccentGradientBrush}" />
+                                                    <Setter Property="BorderBrush" Value="#4F7FF0" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                    <Image Source="{Binding Icon}" Width="20" Height="20" VerticalAlignment="Center"
+                                           RenderOptions.BitmapScalingMode="HighQuality" />
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <Grid Margin="0,2,0,0" Visibility="{Binding XSwiftEnabled, Converter={StaticResource BoolToVis}}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="6" />
+                            <ColumnDefinition Width="1.4*" />
+                        </Grid.ColumnDefinitions>
+                        <Button Grid.Column="0" Style="{StaticResource BoxBtn}" Command="{Binding OpenXSwiftStoreCommand}"
+                                ToolTip="Страница X Swift в магазине расширений — в выбранном браузере">
+                            <TextBlock Text="Магазин" FontSize="12" Foreground="{StaticResource TextPrimaryBrush}" />
+                        </Button>
+                        <Button Grid.Column="2" Style="{StaticResource BoxBtnPrimary}" Command="{Binding SendProxyToXSwiftCommand}"
+                                ToolTip="Открыть страницу передачи в выбранном браузере — X Swift спросит, добавить ли прокси DroverSwitch">
+                            <StackPanel Orientation="Horizontal">
+                                <Viewbox Width="14" Height="14"><Canvas Width="24" Height="24"><Path Style="{StaticResource Ico}" Data="{StaticResource IcoSend}" Stroke="White" /></Canvas></Viewbox>
+                                <TextBlock Text=" Передать прокси" FontSize="12" Foreground="White" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+                </StackPanel>
+            </Border>
         </Grid>
     </Border>
 </ui:FluentWindow>

@@ -26,15 +26,25 @@ public static class DiscordEdition
                 {
                     if (procs.Count == 0)
                         return null;
+                    DateTime? earliest = null;
                     foreach (var p in procs)
                     {
                         if (IsPhoenixPath(PathOf(p)))
-                            return Phoenix;
+                            return Remember(p, Phoenix);
+                        if (Cache.TryGetValue(p.Id, out var c) && StartOf(p) == c.Start)
+                            return c.Edition;
                         var parent = ParentPath(p);
                         if (IsPhoenixPath(parent))
-                            return Phoenix;
+                            return Remember(p, Phoenix);
+                        if (StartOf(p) is { } st && (earliest is null || st < earliest))
+                            earliest = st;
                     }
-                    return Classic;
+                    // Phoenix has already exited (it only launches app-*): it writes updater_launcher.log on each
+                    // launch, so a log written right around Discord's start means Discord came from Phoenix.
+                    var phoenix = earliest is { } s0 && LauncherLogNear(s0);
+                    foreach (var p in procs)
+                        Remember(p, phoenix ? Phoenix : Classic);
+                    return phoenix ? Phoenix : Classic;
                 }
                 finally
                 {
@@ -52,6 +62,37 @@ public static class DiscordEdition
         {
             return null;
         }
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, (DateTime? Start, string Edition)> Cache = new();
+
+    private static string Remember(Process p, string edition)
+    {
+        Cache[p.Id] = (StartOf(p), edition);
+        return edition;
+    }
+
+    private static DateTime? StartOf(Process p)
+    {
+        try { return p.StartTime; }
+        catch { return null; }
+    }
+
+    private static bool LauncherLogNear(DateTime start)
+    {
+        foreach (var d in DiscordLocator.FindDiscordDirs())
+        {
+            var b = Path.GetDirectoryName(d.TrimEnd('\\', '/'));
+            if (b is null || Directory.GetDirectories(b, "phoenix-*").Length == 0)
+                continue;
+            var log = Path.Combine(b, "updater_launcher.log");
+            if (!File.Exists(log))
+                continue;
+            var w = File.GetLastWriteTime(log);
+            if (w >= start.AddMinutes(-3) && w <= start.AddMinutes(1))
+                return true;
+        }
+        return false;
     }
 
     private static bool IsPhoenixPath(string? path) =>

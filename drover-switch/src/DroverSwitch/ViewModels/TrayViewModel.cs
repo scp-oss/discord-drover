@@ -39,7 +39,7 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
         {
             try
             {
-                var b = new ProxyBridge(port, TelegramUpstream);
+                var b = new ProxyBridge(port, TelegramUpstream) { LocalPage = XSwiftPage };
                 b.Start();
                 _bridge = b;
                 return;
@@ -81,6 +81,12 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
     public RelayCommand ExitCommand { get; }
     public RelayCommand ShowTgQrCommand { get; }
     public RelayCommand AddToTelegramCommand { get; }
+    public RelayCommand SelectBrowserCommand { get; }
+    public RelayCommand OpenXSwiftStoreCommand { get; }
+
+    /// <summary>Installed browsers for the X Swift block; the default one first and pre-selected.</summary>
+    public ObservableCollection<BrowserItemViewModel> Browsers { get; } = new();
+    public RelayCommand SendProxyToXSwiftCommand { get; }
 
     public TrayViewModel()
     {
@@ -109,6 +115,15 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
         ExitCommand = new RelayCommand(_ => Application.Current.Shutdown());
         ShowTgQrCommand = new RelayCommand(_ => ShowTgQr());
         AddToTelegramCommand = new RelayCommand(_ => AddToTelegram());
+        SelectBrowserCommand = new RelayCommand(p =>
+        {
+            if (p is BrowserItemViewModel b)
+                foreach (var x in Browsers) x.IsSelected = ReferenceEquals(x, b);
+        });
+        OpenXSwiftStoreCommand = new RelayCommand(_ => OpenXSwiftStore());
+        SendProxyToXSwiftCommand = new RelayCommand(_ => SendProxyToXSwift());
+        if (_settings.XSwiftEnabled)
+            RefreshBrowsers();
         TgWsService.StateChanged += () => Application.Current?.Dispatcher.BeginInvoke(() =>
         {
             OnPropertyChanged(nameof(TgWsStatusText));
@@ -154,6 +169,105 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
             _ = EnableTgWsAsync(userAction: false);
     }
 
+    // ---------------------------------------------------------------- X Swift (browser extension)
+
+    // Store pages: search until the listings are public - then put the item URLs here.
+    private const string XSwiftChromeStoreUrl = "https://chromewebstore.google.com/search/X%20Swift";
+    private const string XSwiftFirefoxStoreUrl = "https://addons.mozilla.org/firefox/search/?q=X%20Swift";
+
+    public bool XSwiftEnabled
+    {
+        get => _settings.XSwiftEnabled;
+        set
+        {
+            if (_settings.XSwiftEnabled == value)
+                return;
+            _settings.XSwiftEnabled = value;
+            Save();
+            if (value)
+                RefreshBrowsers();
+            OnPropertyChanged();
+        }
+    }
+
+    private void RefreshBrowsers()
+    {
+        var selected = Browsers.FirstOrDefault(b => b.IsSelected)?.Browser.ExePath;
+        Browsers.Clear();
+        List<InstalledBrowser> found;
+        try { found = BrowserLocator.Find(); }
+        catch { found = new(); }
+        foreach (var b in found)
+            Browsers.Add(new BrowserItemViewModel(b));
+        var pick = Browsers.FirstOrDefault(b => string.Equals(b.Browser.ExePath, selected, StringComparison.OrdinalIgnoreCase))
+                   ?? Browsers.FirstOrDefault(b => b.Browser.IsDefault)
+                   ?? Browsers.FirstOrDefault();
+        if (pick is not null)
+            pick.IsSelected = true;
+    }
+
+    private InstalledBrowser? SelectedBrowser => Browsers.FirstOrDefault(b => b.IsSelected)?.Browser;
+
+    /// <summary>X Swift's store page in the selected browser: Firefox Add-ons for Firefox and its forks,
+    /// Chrome Web Store for Chromium browsers (Edge, Chrome, Brave, Yandex, Opera, Vivaldi …).</summary>
+    private void OpenXSwiftStore()
+    {
+        var b = SelectedBrowser;
+        if (b is null)
+        {
+            OpenUrl(XSwiftChromeStoreUrl);
+            return;
+        }
+        b.Open(b.IsGecko ? XSwiftFirefoxStoreUrl : XSwiftChromeStoreUrl);
+    }
+
+    private static void OpenUrl(string url)
+    {
+        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+        catch { /* no browser registered */ }
+    }
+
+    /// <summary>Hands the proxy to X Swift: opens the bridge's local page in the default browser; X Swift's content
+    /// script reads the &lt;meta name="xswift-handoff"&gt; there, asks the user and adds the profile. What is handed over
+    /// is the bridge (http://127.0.0.1:port, no password): the browser follows whatever proxy DroverSwitch has
+    /// active, and the real proxy's login never leaves DroverSwitch.</summary>
+    private void SendProxyToXSwift()
+    {
+        if (_bridge is null)
+        {
+            MessageBox.Show("Локальный мост DroverSwitch не запущен — нечего передать.", "X Swift",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        var url = _bridge.Url + "/xswift?n=" + Guid.NewGuid().ToString("N");
+        if (SelectedBrowser is { } b) b.Open(url); else OpenUrl(url);
+    }
+
+    private string? XSwiftPage(string path)
+    {
+        if (!_settings.XSwiftEnabled || _bridge is null || !(path == "/xswift" || path.StartsWith("/xswift?", StringComparison.Ordinal)))
+            return null;
+        var nonce = path.Contains("n=") ? path[(path.IndexOf("n=", StringComparison.Ordinal) + 2)..] : "";
+        nonce = new string(nonce.Where(char.IsLetterOrDigit).Take(64).ToArray());
+        var payload = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            v = 1, source = "DroverSwitch", proxy = _bridge.Url, label = "DroverSwitch", nonce,
+        });
+        var attr = System.Net.WebUtility.HtmlEncode(payload);
+        return $$"""
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>DroverSwitch → X Swift</title>
+<meta name="xswift-handoff" content="{{attr}}">
+<style>body{font:15px system-ui,sans-serif;background:#111827;color:#e5e7eb;display:grid;place-items:center;min-height:90vh}
+main{max-width:520px;padding:28px;border-radius:14px;background:#1f2937}a{color:#8fb0ff}</style></head>
+<body><main><h2>Передача прокси в X Swift</h2>
+<p id="s">X Swift должен спросить, добавить ли прокси «DroverSwitch» ({{System.Net.WebUtility.HtmlEncode(_bridge.Url)}}).</p>
+<p>Если ничего не появилось — X Swift не установлен в этом браузере или его версия ещё не умеет принимать прокси от DroverSwitch.
+Установить: <a href="{{XSwiftChromeStoreUrl}}">Chrome</a> · <a href="{{XSwiftFirefoxStoreUrl}}">Firefox</a>.</p>
+<p>Прокси передаётся через локальный мост DroverSwitch: браузер будет ходить через тот прокси, что выбран в DroverSwitch, пароль от него в браузер не попадает.</p>
+</main></body></html>
+""";
+    }
+
     // ---------------------------------------------------------------- Telegram WS proxy
 
     /// <summary>Toggle: runs the Telegram proxy (through the active DroverSwitch proxy); when on, the popup shows "QR для телефона" and
@@ -168,6 +282,10 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
             _settings.TgWsEnabled = value;
             Save();
             if (value) _ = EnableTgWsAsync(userAction: true); else TgWsService.Stop();
+            if (!value)
+                foreach (var p in Profiles) p.TgReachable = false;
+            else
+                _ = RunCheckCycleAsync(); // show the Telegram marks right away
             OnPropertyChanged();
             OnPropertyChanged(nameof(TgWsStatusText));
         }
@@ -1042,14 +1160,18 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
             // to "checking" - the header spinner (bound to IsChecking) is the one "refreshing" cue.
             var snapshot = Profiles.ToList();
 
+            var tgOn = _settings.TgWsEnabled;
+            var tgTask = Task.WhenAll(snapshot.Select(p => tgOn ? ProxyHealthChecker.CheckTelegramAsync(p.ProxyUrl) : Task.FromResult(false)));
             var checks = await Task.WhenAll(
                 snapshot.Select(p => ProxyHealthChecker.CheckAsync(p.ProxyUrl)));
             var results = checks.Select(c => c.Reachable).ToArray();
+            var tg = await tgTask;
 
             for (var i = 0; i < snapshot.Count; i++)
             {
                 snapshot[i].LatencyMs = checks[i].LatencyMs;
                 snapshot[i].Status = results[i] ? ProfileStatus.Online : ProfileStatus.Offline;
+                snapshot[i].TgReachable = tg[i];
             }
 
             var active = snapshot.FirstOrDefault(p =>

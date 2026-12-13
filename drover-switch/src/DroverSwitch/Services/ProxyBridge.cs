@@ -77,6 +77,27 @@ public sealed class ProxyBridge : IDisposable
             var target = first[1];
             var isConnect = method.Equals("CONNECT", StringComparison.OrdinalIgnoreCase);
 
+            // A request addressed to the bridge itself (origin-form "/path", not a proxied URL): local pages
+            // such as the X Swift hand-off. Only for Host 127.0.0.1/localhost (no DNS-rebinding pages).
+            if (!isConnect && target.StartsWith('/'))
+            {
+                var hostLine = Array.Find(lines, l => l.StartsWith("Host:", StringComparison.OrdinalIgnoreCase));
+                var hostVal = hostLine?[5..].Trim() ?? "";
+                var local = hostVal.StartsWith("127.0.0.1", StringComparison.Ordinal) || hostVal.StartsWith("localhost", StringComparison.OrdinalIgnoreCase);
+                var html = local ? LocalPage?.Invoke(target) : null;
+                if (html is null)
+                {
+                    await Reply(cs, "404 Not Found");
+                    return;
+                }
+                var body = Encoding.UTF8.GetBytes(html);
+                await cs.WriteAsync(Encoding.ASCII.GetBytes(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\n" +
+                    $"Content-Length: {body.Length}\r\nConnection: close\r\n\r\n"), _cts.Token);
+                await cs.WriteAsync(body, _cts.Token);
+                return;
+            }
+
             var px = _upstream();
             if (px is not { IsSpecified: true } p)
             {
@@ -174,6 +195,9 @@ public sealed class ProxyBridge : IDisposable
                 return i;
         return -1;
     }
+
+    /// <summary>Path → HTML for requests sent to the bridge itself; null = 404.</summary>
+    public Func<string, string?>? LocalPage { get; set; }
 
     private static Task Reply(NetworkStream s, string status) =>
         s.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {status}\r\n\r\n")).AsTask();
