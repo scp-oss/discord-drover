@@ -28,6 +28,7 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
     private int _consecutiveActiveFailures;
     private DateTime _lastAllOfflineNotification = DateTime.MinValue;
     private bool _droverJustAutoInstalled;
+    private bool _droverJustUpgraded;
     private string? _downloadedSetupPath;
     private string? _pendingSetupUrl;
     private string? _pendingSetupTag;
@@ -113,6 +114,8 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
 
         if (_droverJustAutoInstalled)
             NotificationRequested?.Invoke("Discord Drover установлен автоматически.");
+        if (_droverJustUpgraded)
+            NotifyDroverUpdated();
 
         _timer.Start();
         _ = RunCheckCycleAsync();
@@ -892,9 +895,48 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
         foreach (var dir in DiscordLocator.FindDiscordDirs())
         {
             var alreadyHadIt = File.Exists(Path.Combine(dir, DiscordLocator.DllFileName));
+            if (DroverInstaller.UpgradeIfOutdated(dir))
+                _droverJustUpgraded = true;
             if (DroverInstaller.EnsureInstalled(dir) && !alreadyHadIt)
                 _droverJustAutoInstalled = true;
         }
+        SyncDroverToNewDirs();
+    }
+
+    /// <summary>Discord updates itself into a new app-* folder (Discord 2.x's phoenix launcher, which drover can't
+    /// load into, starts it directly) - that folder has neither version.dll nor drover.ini, so Discord would run
+    /// there without the proxy. Every check cycle: install the DLL, write the active profile's drover.ini and
+    /// replace an outdated DLL. Returns true if a folder Discord may already be running from was changed.</summary>
+    private bool SyncDroverToNewDirs()
+    {
+        var active = _settings.Profiles.FirstOrDefault(p =>
+            p.Name.Equals(_settings.ActiveProfileName, StringComparison.OrdinalIgnoreCase));
+        var changed = false;
+        foreach (var dir in DiscordLocator.FindDiscordDirs())
+        {
+            try
+            {
+                if (DroverInstaller.UpgradeIfOutdated(dir))
+                    changed = true;
+                if (!File.Exists(Path.Combine(dir, DiscordLocator.DllFileName)) && DroverInstaller.EnsureInstalled(dir))
+                    changed = true;
+                if (active is not null && DroverIniService.ReadProxy(dir) is null)
+                {
+                    DroverIniService.WriteProxyToAllDirs(new[] { dir }, active.ProxyUrl);
+                    changed = true;
+                }
+            }
+            catch { /* folder being written by Discord's updater - next cycle */ }
+        }
+        return changed;
+    }
+
+    private void NotifyDroverUpdated()
+    {
+        if (DiscordLocator.IsAnyDiscordRunning())
+            RestartPromptRequested?.Invoke();
+        else
+            NotificationRequested?.Invoke("Discord Drover обновлён.");
     }
 
     private async Task RunCheckCycleAsync()
@@ -905,6 +947,8 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
 
         try
         {
+            if (await Task.Run(SyncDroverToNewDirs))
+                NotifyDroverUpdated();
             IsDiscordRunning = DiscordLocator.IsAnyDiscordRunning();
 
             // Rows keep showing their last known ping while a new cycle runs instead of flashing

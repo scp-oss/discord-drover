@@ -1,4 +1,6 @@
+using System;
 using System.IO;
+using System.Security.Cryptography;
 
 namespace DroverSwitch.Services;
 
@@ -62,6 +64,67 @@ public static class DroverInstaller
     {
         Uninstall(discordDir);
         return WriteFromResource(DllResourceName, Path.Combine(discordDir, DiscordLocator.DllFileName));
+    }
+
+    /// <summary>Replaces a version.dll that differs from the bundled one (an older drover left by an earlier
+    /// DroverSwitch - e.g. the pre-PR #84 core that lets Discord 1.0.9273+'s updater bypass the proxy and
+    /// hang on "updating"). A DLL loaded by a running Discord can't be overwritten but can be renamed, so the
+    /// old file is moved aside and the new one written: the running Discord keeps the old copy until it
+    /// restarts, the next start gets the new one. Returns true if the DLL was replaced.</summary>
+    public static bool UpgradeIfOutdated(string discordDir)
+    {
+        var dllPath = Path.Combine(discordDir, DiscordLocator.DllFileName);
+        RemoveAsideCopies(discordDir);
+        if (!File.Exists(dllPath))
+            return false;
+
+        byte[] bundledHash;
+        using (var res = typeof(DroverInstaller).Assembly.GetManifestResourceStream(DllResourceName))
+        {
+            if (res is null)
+                return false;
+            bundledHash = SHA256.HashData(res);
+        }
+        try
+        {
+            using var current = new FileStream(dllPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (SHA256.HashData(current).AsSpan().SequenceEqual(bundledHash))
+                return false;
+        }
+        catch
+        {
+            return false;
+        }
+
+        var aside = dllPath + ".old-" + DateTime.Now.Ticks;
+        try
+        {
+            File.Move(dllPath, aside);
+        }
+        catch
+        {
+            return false;
+        }
+        if (!WriteFromResource(DllResourceName, dllPath))
+        {
+            try { File.Move(aside, dllPath); } catch { /* leave the aside copy, next run retries */ }
+            return false;
+        }
+        try { File.Delete(aside); } catch { /* still loaded by a running Discord - removed on a later run */ }
+        return true;
+    }
+
+    /// <summary>Deletes version.dll.old-* copies left by <see cref="UpgradeIfOutdated"/> once nothing holds them.</summary>
+    private static void RemoveAsideCopies(string discordDir)
+    {
+        try
+        {
+            foreach (var f in Directory.GetFiles(discordDir, DiscordLocator.DllFileName + ".old-*"))
+            {
+                try { File.Delete(f); } catch { /* still in use */ }
+            }
+        }
+        catch { /* folder gone */ }
     }
 
     private static bool WriteFromResource(string resourceName, string destPath)
