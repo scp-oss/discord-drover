@@ -348,8 +348,36 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <Viewbox Width="16" Height="16"><Canvas Width="24" Height="24"><Path Style="{StaticResource Ico}" Data="{StaticResource IcoDiscord}" Stroke="#5865F2" /></Canvas></Viewbox>
-                            <TextBlock Grid.Column="1" Text="Discord" FontSize="13" FontWeight="SemiBold" Margin="7,0,0,0"
-                                       VerticalAlignment="Center" Foreground="{StaticResource TextPrimaryBrush}" />
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="Discord" FontSize="13" FontWeight="SemiBold" Margin="7,0,0,0"
+                                           VerticalAlignment="Center" Foreground="{StaticResource TextPrimaryBrush}" />
+                                <Border Margin="6,0,0,0" Padding="6,1" CornerRadius="6" VerticalAlignment="Center"
+                                        ToolTip="{Binding DiscordEditionHint}"
+                                        Visibility="{Binding HasDiscordEdition, Converter={StaticResource BoolToVis}}">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Background" Value="#335B8CFF" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsDiscordPhoenix}" Value="True">
+                                                    <Setter Property="Background" Value="#33F29B38" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <TextBlock Text="{Binding DiscordEditionText}" FontSize="10" FontWeight="SemiBold">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="#8FB0FF" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsDiscordPhoenix}" Value="True">
+                                                        <Setter Property="Foreground" Value="#F5B36B" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Border>
+                            </StackPanel>
                             <Ellipse Grid.Column="2" Width="8" Height="8" VerticalAlignment="Center" Fill="{Binding IsDiscordRunning, Converter={StaticResource BoolToDotBrush}}" />
                         </Grid>
                         <TextBlock Text="{Binding DiscordStatusText}" ToolTip="{Binding DiscordStatusText}" FontSize="11" Margin="0,4,0,0"

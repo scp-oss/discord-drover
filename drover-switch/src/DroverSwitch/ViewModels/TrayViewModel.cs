@@ -322,7 +322,31 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
             OnPropertyChanged(nameof(IsDiscordNotRunning));
             OnPropertyChanged(nameof(StatusHint));
             OnPropertyChanged(nameof(DiscordStatusText));
+            RefreshDiscordEdition();
         }
+    }
+
+    private string? _discordEdition = DiscordEdition.Detect(running: false);
+    /// <summary>"Phoenix" / "Classic" badge next to the Discord title: how the running Discord was launched,
+    /// or which launcher is installed while it is closed.</summary>
+    public string? DiscordEditionText => _discordEdition;
+    public bool HasDiscordEdition => _discordEdition is not null;
+    public bool IsDiscordPhoenix => _discordEdition == DiscordEdition.Phoenix;
+    public string DiscordEditionHint => _discordEdition is null ? "" :
+        (IsDiscordRunning ? "Запущен через " : "Установлен: ") +
+        (IsDiscordPhoenix ? "новый лаунчер Phoenix (Discord 2.x)" : "классический лаунчер (Update.exe)");
+
+    private void RefreshDiscordEdition()
+    {
+        var edition = DiscordEdition.Detect(IsDiscordRunning);
+        // Phoenix starts the app a moment after its own process; until a process is visible keep the last answer.
+        if (edition is null && IsDiscordRunning)
+            return;
+        _discordEdition = edition;
+        OnPropertyChanged(nameof(DiscordEditionText));
+        OnPropertyChanged(nameof(HasDiscordEdition));
+        OnPropertyChanged(nameof(IsDiscordPhoenix));
+        OnPropertyChanged(nameof(DiscordEditionHint));
     }
 
     /// <summary>Just the negation, for XAML visibility bindings - the popup shows either the single
@@ -335,7 +359,7 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
 
     public string DiscordStatusText => (IsDiscordRunning ? "Запущен" : "Закрыт") + DiscordVersionSuffix();
 
-    /// <summary>" · 1.0.9273 · Phoenix": newest app-* version, and whether Discord 2.x's phoenix launcher is installed.</summary>
+    /// <summary>" · 1.0.9273": newest app-* version (Phoenix/Classic is the separate badge).</summary>
     private static string DiscordVersionSuffix()
     {
         try
@@ -346,10 +370,7 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
                 .Select(n => n[4..])
                 .OrderByDescending(v => Version.TryParse(v, out var x) ? x : new Version(0, 0))
                 .FirstOrDefault();
-            var phoenix = dirs.Select(d => Path.GetDirectoryName(d.TrimEnd('\\', '/')))
-                .Where(b => b is not null).Distinct()
-                .Any(b => Directory.GetDirectories(b!, "phoenix-*").Length > 0);
-            return (app is null ? "" : $" · {app}") + (phoenix ? " · Phoenix" : "");
+            return app is null ? "" : $" · {app}";
         }
         catch
         {
