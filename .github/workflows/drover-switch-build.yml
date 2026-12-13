@@ -20,8 +20,8 @@ env:
   # To update: build drover.dproj (Delphi, Win64 Release), zip drover/version.dll + drover/drover-packet.bin,
   # publish as a new drover-core-v* release, put its tag and SHA-256 here.
   DROVER_REPO: scp-oss/discord-drover
-  DROVER_TAG: "drover-core-v0.9.1"
-  DROVER_ZIP_SHA256: "dda48401ac9762f1c905b13364b430f24cf4ec8d2978660308b3699b49d75534"
+  DROVER_TAG: "drover-core-v0.9.2"
+  DROVER_ZIP_SHA256: "324a6921a9d6baf788e93dfbbf3c5c40d394f1e7719fcf4e1846ed870f364c2f"
 
 jobs:
   build:
