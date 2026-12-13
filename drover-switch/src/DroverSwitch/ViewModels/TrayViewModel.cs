@@ -558,7 +558,35 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
-    public string UpdateBannerText => $"Доступна новая версия: {LatestVersionTag}";
+    // null = idle; 0..100 = downloading; -1 = the last download failed
+    private int? _updateProgress;
+    private int? UpdateProgress
+    {
+        get => _updateProgress;
+        set
+        {
+            if (_updateProgress == value)
+                return;
+            _updateProgress = value;
+            OnPropertyChanged(nameof(UpdateBannerText));
+        }
+    }
+
+    private bool _installAfterDownload;
+
+    public string UpdateBannerText
+    {
+        get
+        {
+            var v = (LatestVersionTag ?? "").Replace("drover-switch-v", "");
+            return UpdateProgress switch
+            {
+                -1 => $"Не удалось скачать {v} — нажмите, чтобы повторить",
+                int pct when _installAfterDownload => $"Скачиваю {v}… {pct}% — установится сам",
+                _ => $"Доступна новая версия {v} — нажмите, чтобы установить",
+            };
+        }
+    }
 
     /// <summary>Always-visible "which one is actually active" line - independent of whether the
     /// row highlighting itself is noticeable, so it's never ambiguous which proxy is in drover.ini.</summary>
@@ -743,9 +771,7 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
 
         if (running.Count > 0)
         {
-            KillDiscordProcesses(running);
-            for (var i = 0; i < 20 && DiscordLocator.IsAnyDiscordRunning(); i++)
-                await Task.Delay(250);
+            await Task.Run(DiscordLocator.KillAll);
             await Task.Delay(500); // let the last handles go
         }
         var left = await Task.Run(() =>
@@ -760,7 +786,7 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
         IsDiscordRunning = DiscordLocator.IsAnyDiscordRunning();
         if (running.Count > 0 && !string.IsNullOrEmpty(exePath) && File.Exists(exePath))
         {
-            try { DiscordLocator.Launch(exePath); } catch { }
+            try { DiscordLocator.Launch(exePath, rightAfterKill: true); } catch { }
             await Task.Delay(1500);
             IsDiscordRunning = DiscordLocator.IsAnyDiscordRunning();
         }
@@ -796,38 +822,24 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
         try { exePath = running[0].MainModule?.FileName; }
         catch { exePath = null; }
 
-        KillDiscordProcesses(running);
-        IsDiscordRunning = DiscordLocator.IsAnyDiscordRunning();
-
-        if (!string.IsNullOrEmpty(exePath) && File.Exists(exePath))
+        // kill + relaunch in the background: waiting for Discord to die must not freeze the window
+        Task.Run(async () =>
         {
-            Task.Delay(1000).ContinueWith(_ =>
+            DiscordLocator.KillAll();
+            await Task.Delay(1000);
+            if (!string.IsNullOrEmpty(exePath) && File.Exists(exePath))
             {
-                try { DiscordLocator.Launch(exePath); }
+                try { DiscordLocator.Launch(exePath, rightAfterKill: true); }
                 catch { /* user can relaunch Discord themselves if this fails */ }
-
-                Application.Current?.Dispatcher.Invoke(() =>
-                    IsDiscordRunning = DiscordLocator.IsAnyDiscordRunning());
-            });
-        }
+            }
+            Application.Current?.Dispatcher.BeginInvoke(() =>
+                IsDiscordRunning = DiscordLocator.IsAnyDiscordRunning());
+        });
     }
 
-    private static void KillDiscordProcesses(IEnumerable<Process> processes)
-    {
-        foreach (var proc in processes)
-        {
-            try
-            {
-                proc.CloseMainWindow();
-                if (!proc.WaitForExit(3000))
-                    proc.Kill();
-            }
-            catch
-            {
-                // Best-effort: a process that's already gone or inaccessible just gets skipped.
-            }
-        }
-    }
+    /// <summary>Discord minimizes to the tray on a close request, so it is killed outright - all of its
+    /// processes, until none is left (a half-dead old copy next to a new one hangs the updater).</summary>
+    private static void KillDiscordProcesses(IEnumerable<Process> processes) => DiscordLocator.KillAll();
 
     private bool TryStartDiscord()
     {
@@ -931,56 +943,115 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
-    /// <summary>Called when the user clicks the "Доступна новая версия" banner. Reuses whatever the
-    /// background prefetch has (or is still fetching) instead of starting a second, redundant
-    /// download.</summary>
+    /// <summary>Click on the "Доступна новая версия" banner: installs at once if the setup is already here,
+    /// otherwise shows the download progress on the banner and installs as soon as it finishes.</summary>
     private async void ApplyUpdate()
     {
+        _installAfterDownload = true;
+        if (UpdateProgress == -1)
+            UpdateProgress = null;
+        OnPropertyChanged(nameof(UpdateBannerText));
         var path = await EnsureSetupDownloadedAsync(_pendingSetupUrl, _pendingSetupTag);
         if (path is not null)
             LaunchSetupAndShutdown(path);
         else
-            MessageBox.Show("Не удалось скачать обновление. Попробуйте ещё раз чуть позже.", "Discord Drover",
-                MessageBoxButton.OK, MessageBoxImage.Warning);
+        {
+            _installAfterDownload = false;
+            UpdateProgress = -1;
+        }
     }
+
+    private string? _downloadedSetupTag;
+    private string? _downloadTaskTag;
 
     /// <summary>Downloads DroverSwitchSetup.exe for the given release, or returns the one already
-    /// downloaded. Concurrent callers (the background prefetch and a banner click racing it) share
-    /// the same in-flight download instead of fetching it twice.</summary>
+    /// downloaded for that same release. Concurrent callers (the background prefetch and a banner click)
+    /// share one in-flight download.</summary>
     private Task<string?> EnsureSetupDownloadedAsync(string? setupUrl, string? tag)
     {
-        if (_downloadedSetupPath is not null && File.Exists(_downloadedSetupPath))
+        if (_downloadedSetupPath is not null && _downloadedSetupTag == tag && File.Exists(_downloadedSetupPath))
             return Task.FromResult<string?>(_downloadedSetupPath);
-
-        return _downloadTask ??= DownloadSetupCoreAsync(setupUrl, tag);
+        if (_downloadTask is not null && _downloadTaskTag == tag)
+            return _downloadTask;
+        _downloadTaskTag = tag;
+        return _downloadTask = DownloadSetupCoreAsync(setupUrl, tag);
     }
 
+    /// <summary>Direct first; GitHub's download servers are often slow or cut off, so on a failure or a
+    /// stall (no data for 20 s) it tries again through the active proxy (the local bridge).</summary>
     private async Task<string?> DownloadSetupCoreAsync(string? setupUrl, string? tag)
     {
         if (setupUrl is null || tag is null)
             return null;
-
         try
         {
-            using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(3) };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("DroverSwitch-UpdateChecker");
-
-            var bytes = await http.GetByteArrayAsync(setupUrl);
-
-            // Named after the tag so a second, newer check in the same session doesn't collide
-            // with - or get mistaken for - an already-downloaded older one.
             var path = Path.Combine(Path.GetTempPath(), $"DroverSwitchSetup-{tag}.exe");
-            await File.WriteAllBytesAsync(path, bytes);
-            _downloadedSetupPath = path;
-            return path;
-        }
-        catch
-        {
+            var routes = new List<string?> { null };
+            if (_bridge is not null && _settings.Profiles.Any(p => p.Name.Equals(_settings.ActiveProfileName, StringComparison.OrdinalIgnoreCase) &&
+                                                                     ParsedProxy.Parse(p.ProxyUrl).IsSpecified))
+                routes.Add(_bridge.Url);
+            foreach (var proxy in routes)
+            {
+                if (await TryDownloadAsync(setupUrl, path, proxy))
+                {
+                    _downloadedSetupPath = path;
+                    _downloadedSetupTag = tag;
+                    UpdateProgress = null;
+                    return path;
+                }
+            }
             return null;
         }
         finally
         {
-            _downloadTask = null;
+            if (_downloadTaskTag == tag)
+                _downloadTask = null;
+        }
+    }
+
+    private async Task<bool> TryDownloadAsync(string url, string path, string? proxy)
+    {
+        var tmp = path + ".part";
+        try
+        {
+            var handler = new HttpClientHandler();
+            if (proxy is not null)
+            {
+                handler.Proxy = new System.Net.WebProxy(proxy);
+                handler.UseProxy = true;
+            }
+            using var http = new HttpClient(handler) { Timeout = System.Threading.Timeout.InfiniteTimeSpan };
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("DroverSwitch-UpdateChecker");
+            using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(30));
+            using var resp = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+            resp.EnsureSuccessStatusCode();
+            var total = resp.Content.Headers.ContentLength ?? 0;
+            await using (var src = await resp.Content.ReadAsStreamAsync())
+            await using (var dst = File.Create(tmp))
+            {
+                var buf = new byte[81920];
+                long done = 0;
+                while (true)
+                {
+                    using var stall = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(20));
+                    var n = await src.ReadAsync(buf, stall.Token);
+                    if (n == 0)
+                        break;
+                    await dst.WriteAsync(buf.AsMemory(0, n));
+                    done += n;
+                    if (total > 0)
+                        UpdateProgress = (int)(done * 100 / total);
+                }
+                if (total > 0 && done != total)
+                    return false;
+            }
+            File.Move(tmp, path, overwrite: true);
+            return true;
+        }
+        catch
+        {
+            try { File.Delete(tmp); } catch { }
+            return false;
         }
     }
 

@@ -84,11 +84,41 @@ public static class DiscordLocator
         return null;
     }
 
-    /// <summary>Starts Discord through its launcher (see <see cref="LauncherFor"/>), or the exe itself.</summary>
-    public static void Launch(string appExePath)
+    private static readonly object LaunchLock = new();
+    private static DateTime _lastLaunch = DateTime.MinValue;
+
+    /// <summary>Starts Discord through its launcher (see <see cref="LauncherFor"/>), or the exe itself - but
+    /// only when no Discord process is running and nothing was launched in the last 20 s. Several copies
+    /// started at once fight over the updater's database and hang on "Checking for updates".</summary>
+    public static bool Launch(string appExePath, bool rightAfterKill = false)
     {
-        var psi = LauncherFor(appExePath) ?? new ProcessStartInfo(appExePath) { UseShellExecute = true };
-        Process.Start(psi);
+        lock (LaunchLock)
+        {
+            if ((!rightAfterKill && DateTime.UtcNow - _lastLaunch < TimeSpan.FromSeconds(20)) || IsAnyDiscordRunning())
+                return false;
+            var psi = LauncherFor(appExePath) ?? new ProcessStartInfo(appExePath) { UseShellExecute = true };
+            Process.Start(psi);
+            _lastLaunch = DateTime.UtcNow;
+            return true;
+        }
+    }
+
+    /// <summary>Kills every Discord process (all editions, the Phoenix launcher included) and waits until
+    /// they are gone, up to 10 s. True when none is left.</summary>
+    public static bool KillAll()
+    {
+        for (var i = 0; i < 20; i++)
+        {
+            var left = GetRunningDiscordProcesses().ToList();
+            if (left.Count == 0)
+                return true;
+            foreach (var p in left)
+            {
+                try { p.Kill(entireProcessTree: true); } catch { /* already gone / no access */ }
+            }
+            System.Threading.Thread.Sleep(500);
+        }
+        return !IsAnyDiscordRunning();
     }
 
     /// <summary>Chromium caches in %AppData%\discord* - safe to delete while Discord is closed (login and

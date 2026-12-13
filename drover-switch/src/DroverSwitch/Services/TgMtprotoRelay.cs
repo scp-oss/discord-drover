@@ -64,7 +64,9 @@ public sealed class TgMtprotoRelay : IDisposable
     public void Start()
     {
         _listener.Start(128);
-        _ = AcceptLoop();
+        // Task.Run: off the UI thread's SynchronizationContext - otherwise every await here resumes on the UI
+        // thread and the proxy stops whenever the window is busy (Discord lost its connection after an update).
+        _ = Task.Run(AcceptLoop);
     }
 
     public void Dispose()
@@ -80,7 +82,7 @@ public sealed class TgMtprotoRelay : IDisposable
             TcpClient client;
             try { client = await _listener.AcceptTcpClientAsync(_cts.Token); }
             catch { break; }
-            _ = Handle(client);
+            _ = Task.Run(() => Handle(client));
         }
     }
 
