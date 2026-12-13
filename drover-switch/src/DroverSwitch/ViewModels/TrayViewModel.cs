@@ -948,7 +948,8 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
             if (DroverInstaller.EnsureInstalled(dir) && !alreadyHadIt)
                 _droverJustAutoInstalled = true;
         }
-        SyncDroverToNewDirs();
+        if (SyncDroverToNewDirs())
+            _droverJustUpgraded = true;
     }
 
     /// <summary>Discord updates itself into a new app-* folder (Discord 2.x's phoenix launcher, which drover can't
