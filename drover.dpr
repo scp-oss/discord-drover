@@ -169,7 +169,8 @@ var
   newValue: string;
   requiredSize: DWORD;
 begin
-  if proxyValue.isSpecified then
+  if proxyValue.isSpecified and (lpName <> nil) and
+    ((lstrcmpiW(lpName, 'http_proxy') = 0) or (lstrcmpiW(lpName, 'https_proxy') = 0)) then
   begin
     s := lpName;
     if SameText(s, 'http_proxy') or SameText(s, 'https_proxy') then
@@ -192,9 +193,11 @@ end;
 // accepts only HTTP proxies there. Report the Drover proxy there; for a SOCKS5 proxy the resulting
 // "CONNECT host:port" request is converted by ConvertHttpToSocks5.
 
+// Called for every registry read of every thread: no Delphi strings here (no heap allocation).
 function IsProxyValueName(lpValueName: LPCWSTR): boolean;
 begin
-  result := (lpValueName <> nil) and (SameText(lpValueName, 'ProxyEnable') or SameText(lpValueName, 'ProxyServer'));
+  result := (lpValueName <> nil) and ((lstrcmpiW(lpValueName, 'ProxyEnable') = 0) or
+    (lstrcmpiW(lpValueName, 'ProxyServer') = 0));
 end;
 
 function GetRegistryKeyPath(hKey: HKEY): string;
@@ -282,19 +285,29 @@ end;
 function MyRegQueryValueExW(hKey: HKEY; lpValueName: LPCWSTR; lpReserved: pointer; lpType: PDWORD; lpData: PByte;
   lpcbData: PDWORD): LongInt; stdcall;
 begin
-  if IsProxyValueName(lpValueName) and IsInternetSettingsKey(hKey, nil) then
-    GetFakeInternetSettingsValue(lpValueName, 0, lpType, lpData, lpcbData, result)
-  else
-    result := RealRegQueryValueExW(hKey, lpValueName, lpReserved, lpType, lpData, lpcbData);
+  try
+    if IsProxyValueName(lpValueName) and IsInternetSettingsKey(hKey, nil) then
+    begin
+      GetFakeInternetSettingsValue(lpValueName, 0, lpType, lpData, lpcbData, result);
+      exit;
+    end;
+  except
+  end;
+  result := RealRegQueryValueExW(hKey, lpValueName, lpReserved, lpType, lpData, lpcbData);
 end;
 
 function MyRegGetValueW(hKey: HKEY; lpSubKey, lpValue: LPCWSTR; dwFlags: DWORD; pdwType: PDWORD; pvData: pointer;
   pcbData: PDWORD): LongInt; stdcall;
 begin
-  if IsProxyValueName(lpValue) and IsInternetSettingsKey(hKey, lpSubKey) then
-    GetFakeInternetSettingsValue(lpValue, dwFlags and $FFFF, pdwType, pvData, pcbData, result)
-  else
-    result := RealRegGetValueW(hKey, lpSubKey, lpValue, dwFlags, pdwType, pvData, pcbData);
+  try
+    if IsProxyValueName(lpValue) and IsInternetSettingsKey(hKey, lpSubKey) then
+    begin
+      GetFakeInternetSettingsValue(lpValue, dwFlags and $FFFF, pdwType, pvData, pcbData, result);
+      exit;
+    end;
+  except
+  end;
+  result := RealRegGetValueW(hKey, lpSubKey, lpValue, dwFlags, pdwType, pvData, pcbData);
 end;
 
 procedure FindDiscordDirs(list: TStringList);
@@ -377,7 +390,10 @@ function MyCreateProcessW(lpApplicationName: LPCWSTR; lpCommandLine: LPWSTR;
   lpEnvironment: pointer; lpCurrentDirectory: LPCWSTR; const lpStartupInfo: TStartupInfoW;
   var lpProcessInformation: TProcessInformation): bool; stdcall;
 begin
-  CopyFilesOnCreateProcessIfNeeded(lpApplicationName);
+  try
+    CopyFilesOnCreateProcessIfNeeded(lpApplicationName);
+  except
+  end;
 
   result := RealCreateProcessW(lpApplicationName, lpCommandLine, lpProcessAttributes, lpThreadAttributes,
     bInheritHandles, dwCreationFlags, lpEnvironment, lpCurrentDirectory, lpStartupInfo, lpProcessInformation);
@@ -683,6 +699,9 @@ exports
   MyVerQueryValueW index 17 name 'VerQueryValueW';
 
 begin
+  // The hooks below run on Discord's own (non-Delphi) threads and use Delphi strings: without this the
+  // memory manager does not lock and concurrent allocations corrupt the heap (random crashes in Discord).
+  IsMultiThread := true;
   currentProcessDir := IncludeTrailingPathDelimiter(ExtractFilePath(ParamStr(0)));
   sockManager := TSocketManager.Create;
 
