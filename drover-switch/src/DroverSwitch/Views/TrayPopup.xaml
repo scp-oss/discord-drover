@@ -397,6 +397,8 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="6" />
                                 <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="6" />
+                                <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <Button Grid.Column="0" Style="{StaticResource BoxBtnPrimary}" Command="{Binding RestartDiscordCommand}"
                                     ToolTip="Перезапустить Discord"
@@ -411,6 +413,11 @@
                             <Button Grid.Column="2" Style="{StaticResource BoxBtn}" Command="{Binding CloseDiscordCommand}"
                                     IsEnabled="{Binding IsDiscordRunning}" ToolTip="Закрыть Discord">
                                 <Viewbox Width="16" Height="16"><Canvas Width="24" Height="24"><Path Style="{StaticResource Ico}" Data="{StaticResource IcoPower}" /></Canvas></Viewbox>
+                            </Button>
+                            <Button Grid.Column="4" Style="{StaticResource BoxBtn}" Command="{Binding ClearDiscordCacheCommand}"
+                                    ToolTip="Очистить кеш Discord (вход и настройки останутся)">
+                                <TextBlock Text="&#x267B;" FontFamily="Segoe UI Symbol" FontSize="16" Margin="0,-2,0,0"
+                                           Foreground="{StaticResource TextPrimaryBrush}" />
                             </Button>
                         </Grid>
                     </StackPanel>

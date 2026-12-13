@@ -60,6 +60,54 @@ public static class DiscordLocator
     public static bool IsAnyDiscordRunning() =>
         AppNames.Any(name => Process.GetProcessesByName(name).Length > 0);
 
+    /// <summary>How to start Discord the way its own shortcut does: the launcher in the install root
+    /// (Phoenix's Discord.exe stub or Squirrel's Update.exe) with --processStart, so Phoenix/Update decide
+    /// which app-* to run. Starting app-*\Discord.exe directly bypasses them. Null = no launcher found.</summary>
+    public static ProcessStartInfo? LauncherFor(string appExePath)
+    {
+        try
+        {
+            var appDir = Path.GetDirectoryName(appExePath);
+            var root = appDir is null ? null : Path.GetDirectoryName(appDir);
+            if (root is null)
+                return null;
+            var exeName = Path.GetFileName(appExePath);
+            foreach (var launcher in new[] { Path.Combine(root, exeName), Path.Combine(root, "Update.exe") })
+                if (File.Exists(launcher))
+                    return new ProcessStartInfo(launcher, $"--processStart {exeName}")
+                    {
+                        UseShellExecute = false,
+                        WorkingDirectory = root,
+                    };
+        }
+        catch { /* fall back to the exe itself */ }
+        return null;
+    }
+
+    /// <summary>Starts Discord through its launcher (see <see cref="LauncherFor"/>), or the exe itself.</summary>
+    public static void Launch(string appExePath)
+    {
+        var psi = LauncherFor(appExePath) ?? new ProcessStartInfo(appExePath) { UseShellExecute = true };
+        Process.Start(psi);
+    }
+
+    /// <summary>Chromium caches in %AppData%\discord* - safe to delete while Discord is closed (login and
+    /// settings live elsewhere: Local Storage, settings.json).</summary>
+    public static List<string> CacheDirs()
+    {
+        var roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        var result = new List<string>();
+        foreach (var app in new[] { "discord", "discordptb", "discordcanary" })
+            foreach (var sub in new[] { "Cache", "Code Cache", "GPUCache", "DawnCache", "DawnGraphiteCache",
+                         "DawnWebGPUCache", @"Service Worker\CacheStorage", @"Service Worker\ScriptCache" })
+            {
+                var d = Path.Combine(roaming, app, sub);
+                if (Directory.Exists(d))
+                    result.Add(d);
+            }
+        return result;
+    }
+
     public static IEnumerable<Process> GetRunningDiscordProcesses() =>
         AppNames.SelectMany(name => Process.GetProcessesByName(name));
 

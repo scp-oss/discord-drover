@@ -109,6 +109,7 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
         StartDiscordCommand = new RelayCommand(_ => StartDiscord());
         CloseDiscordCommand = new RelayCommand(_ => CloseDiscord());
         RestartDiscordCommand = new RelayCommand(_ => RestartDiscord());
+        ClearDiscordCacheCommand = new RelayCommand(async _ => await ClearDiscordCacheAsync());
         UninstallCommand = new RelayCommand(_ => UninstallEverything());
         ApplyUpdateCommand = new RelayCommand(_ => ApplyUpdate());
         CheckUpdatesNowCommand = new RelayCommand(async _ => await CheckUpdatesNowAsync());
@@ -712,6 +713,60 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
         IsDiscordRunning = DiscordLocator.IsAnyDiscordRunning();
     }
 
+    public RelayCommand ClearDiscordCacheCommand { get; }
+
+    /// <summary>♻ in the Discord card: closes Discord, deletes its Chromium caches (login and settings stay),
+    /// starts it again if it was running.</summary>
+    private async Task ClearDiscordCacheAsync()
+    {
+        var dirs = DiscordLocator.CacheDirs();
+        long Size(string d)
+        {
+            try { return new DirectoryInfo(d).EnumerateFiles("*", SearchOption.AllDirectories).Sum(f => f.Length); }
+            catch { return 0; }
+        }
+        var before = await Task.Run(() => dirs.Sum(Size));
+        if (dirs.Count == 0 || before == 0)
+        {
+            NotificationRequested?.Invoke("Кеш Discord уже пуст.");
+            return;
+        }
+        var running = DiscordLocator.GetRunningDiscordProcesses().ToList();
+        string? exePath = null;
+        try { exePath = running.FirstOrDefault()?.MainModule?.FileName; } catch { }
+        if (MessageBox.Show(
+                $"Очистить кеш Discord ({before / 1048576.0:N0} МБ)?" +
+                (running.Count > 0 ? "\n\nDiscord будет закрыт и запущен снова." : "") +
+                "\n\nВход и настройки Discord останутся.",
+                "Discord Drover", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+            return;
+
+        if (running.Count > 0)
+        {
+            KillDiscordProcesses(running);
+            for (var i = 0; i < 20 && DiscordLocator.IsAnyDiscordRunning(); i++)
+                await Task.Delay(250);
+            await Task.Delay(500); // let the last handles go
+        }
+        var left = await Task.Run(() =>
+        {
+            foreach (var d in dirs)
+            {
+                try { Directory.Delete(d, recursive: true); }
+                catch { /* a file still held - whatever is left is counted below */ }
+            }
+            return dirs.Where(Directory.Exists).Sum(Size);
+        });
+        IsDiscordRunning = DiscordLocator.IsAnyDiscordRunning();
+        if (running.Count > 0 && !string.IsNullOrEmpty(exePath) && File.Exists(exePath))
+        {
+            try { DiscordLocator.Launch(exePath); } catch { }
+            await Task.Delay(1500);
+            IsDiscordRunning = DiscordLocator.IsAnyDiscordRunning();
+        }
+        NotificationRequested?.Invoke($"Кеш Discord очищен: освобождено {(before - left) / 1048576.0:N0} МБ.");
+    }
+
     private void StartDiscord()
     {
         if (TryStartDiscord())
@@ -748,7 +803,7 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
         {
             Task.Delay(1000).ContinueWith(_ =>
             {
-                try { System.Diagnostics.Process.Start(exePath); }
+                try { DiscordLocator.Launch(exePath); }
                 catch { /* user can relaunch Discord themselves if this fails */ }
 
                 Application.Current?.Dispatcher.Invoke(() =>
@@ -788,7 +843,7 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
 
         try
         {
-            System.Diagnostics.Process.Start(exePath);
+            DiscordLocator.Launch(exePath);
             return true;
         }
         catch
@@ -1087,7 +1142,8 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
         foreach (var p in Profiles)
             p.IsActive = p.Name.Equals(item.Name, StringComparison.OrdinalIgnoreCase);
 
-        if (notifyAuto && autoRestartDiscord && !discordClosed)
+        if (notifyAuto && autoRestartDiscord && !discordClosed &&
+            TakeAutoRestart($"Переключено на «{item.Name}», но Discord недавно уже перезапускался автоматически."))
         {
             RestartDiscord(skipConfirm: true);
             NotificationRequested?.Invoke($"Discord был недоступен — автоматически переключено на «{item.Name}», Discord перезапущен.");
@@ -1169,9 +1225,26 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
 
     /// <summary>Drover DLL or drover.ini changed under a running Discord: restart it right away (it may be stuck
     /// in "Update failed" with the old core - asking first would just leave it there).</summary>
+    private DateTime _lastAutoRestart = DateTime.MinValue;
+
+    /// <summary>Automatic restarts (after a Drover update, on failover) at most once per 3 minutes, so whatever
+    /// goes wrong can't turn into Discord restarting over and over; a manual restart is never limited.</summary>
+    private bool TakeAutoRestart(string reasonIfSkipped)
+    {
+        if (DateTime.UtcNow - _lastAutoRestart < TimeSpan.FromMinutes(3))
+        {
+            NotificationRequested?.Invoke(reasonIfSkipped + " Перезапустите Discord, когда будет удобно.");
+            return false;
+        }
+        _lastAutoRestart = DateTime.UtcNow;
+        return true;
+    }
+
     private void NotifyDroverUpdated()
     {
         if (!DiscordLocator.IsAnyDiscordRunning())
+            return;
+        if (!TakeAutoRestart("Drover обновлён, но Discord недавно уже перезапускался автоматически."))
             return;
         RestartDiscord(skipConfirm: true);
         NotificationRequested?.Invoke("Discord Drover обновлён — Discord перезапущен.");
