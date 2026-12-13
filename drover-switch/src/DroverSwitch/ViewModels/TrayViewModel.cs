@@ -126,7 +126,8 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
 
         // Separate, much less frequent timer - checking GitHub every 20s alongside the proxy
         // health loop would be pointless and could trip API rate limits on a long-running session.
-        _updateCheckTimer = new DispatcherTimer { Interval = TimeSpan.FromHours(6) };
+        // Like Discord itself: look for a new release every 30 s (cheap - see UpdateChecker's ETag caching).
+        _updateCheckTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
         _updateCheckTimer.Tick += async (_, _) => await CheckForUpdatesAsync(isStartupCheck: false);
     }
 
@@ -648,13 +649,17 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
 
     /// <summary><paramref name="isStartupCheck"/> is the one run from Start() - nothing is "in
     /// progress" yet right after launch, so an update found there installs itself immediately, no
-    /// banner or click needed. Every later check (the 6-hour timer) found the app already in active
+    /// banner or click needed. Every later check (the 30-second timer) found the app already in active
     /// use, so it only shows the banner and waits for a click instead of yanking the app out from
     /// under the user.</summary>
     private async Task CheckForUpdatesAsync(bool isStartupCheck)
     {
         var result = await UpdateChecker.CheckAsync();
         if (!result.HasUpdate)
+            return;
+
+        // Already announced this version - the 30-second timer must not repeat the toast every time.
+        if (!isStartupCheck && UpdateAvailable && string.Equals(_pendingSetupTag, result.Tag, StringComparison.OrdinalIgnoreCase))
             return;
 
         LatestVersionTag = result.Tag;
