@@ -40,14 +40,18 @@ public partial class App : Application
         // No "Global\" prefix on purpose: this should block a second copy for the same Windows
         // user session (double-click the exe again, or autostart + a manual launch), not stop a
         // different user on a shared machine from running their own.
+        var uninstall = Array.IndexOf(e.Args, ShellIntegration.UninstallArg) >= 0;
         _singleInstanceMutex = new Mutex(initiallyOwned: true, "DroverSwitch-SingleInstance", out var createdNew);
         if (!createdNew)
         {
-            MessageBox.Show(
-                "Discord Drover уже запущен — ищите значок в системном трее.",
-                "Discord Drover",
-                MessageBoxButton.OK,
-                MessageBoxImage.Information);
+            // Start menu / desktop shortcut clicked while already running: open the running copy's window
+            // (or start its uninstall, when Windows "Installed apps" ran us with --uninstall).
+            if (!SignalRunningInstance(uninstall ? UninstallSignalName : ShowSignalName))
+                MessageBox.Show(
+                    "Discord Drover уже запущен — ищите значок в системном трее.",
+                    "Discord Drover",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
             Shutdown();
             return;
         }
@@ -70,11 +74,56 @@ public partial class App : Application
         try
         {
             StartTrayApp();
+            ListenForSignals();
+            if (uninstall)
+                _viewModel!.UninstallCommand.Execute(null);
         }
         catch (Exception ex)
         {
             ReportCrash(ex, "OnStartup");
         }
+    }
+
+    private const string ShowSignalName = "DroverSwitch-Show";
+    private const string UninstallSignalName = "DroverSwitch-Uninstall";
+
+    private static bool SignalRunningInstance(string name)
+    {
+        try
+        {
+            if (!EventWaitHandle.TryOpenExisting(name, out var handle))
+                return false;
+            using (handle)
+                handle.Set();
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private void ListenForSignals()
+    {
+        var show = new EventWaitHandle(false, EventResetMode.AutoReset, ShowSignalName);
+        var uninstall = new EventWaitHandle(false, EventResetMode.AutoReset, UninstallSignalName);
+        var thread = new Thread(() =>
+        {
+            while (true)
+            {
+                var which = WaitHandle.WaitAny(new WaitHandle[] { show, uninstall });
+                Dispatcher.BeginInvoke(() =>
+                {
+                    if (which == 1)
+                        _viewModel?.UninstallCommand.Execute(null);
+                    else if (_popup is { IsVisible: false })
+                        _popup.ToggleNearTray();
+                    else
+                        _popup?.Activate();
+                });
+            }
+        }) { IsBackground = true, Name = "DroverSwitch signals" };
+        thread.Start();
     }
 
     private void StartTrayApp()

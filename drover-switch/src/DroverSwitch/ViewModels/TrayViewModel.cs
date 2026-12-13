@@ -829,6 +829,7 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
 
         AutostartService.SetEnabled(false);
         SettingsStore.Delete();
+        ShellIntegration.RemoveAll();
 
         if (lockedFiles.Count > 0)
         {

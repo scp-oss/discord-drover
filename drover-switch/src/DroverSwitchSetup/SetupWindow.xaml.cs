@@ -82,6 +82,7 @@ public partial class SetupWindow : Wpf.Ui.Controls.FluentWindow, INotifyProperty
                 StatusText = "Устанавливаю Discord Drover...";
                 await ExtractEmbeddedExeAsync();
                 WriteVersionMarker(bundledVersion);
+                SetupShell.Apply(InstalledExePath, InstallDir, bundledVersion);
                 LaunchInstalled();
                 Close();
                 return;
@@ -102,10 +103,13 @@ public partial class SetupWindow : Wpf.Ui.Controls.FluentWindow, INotifyProperty
                 await TerminateRunningInstanceAsync();
                 await ExtractEmbeddedExeAsync();
                 WriteVersionMarker(bundledVersion);
+                SetupShell.Apply(InstalledExePath, InstallDir, bundledVersion);
                 LaunchInstalled();
                 Close();
                 return;
             }
+
+            SetupShell.Apply(InstalledExePath, InstallDir, installedVersion);
 
             if (IsAlreadyRunning())
             {
