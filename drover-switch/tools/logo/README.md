@@ -12,3 +12,6 @@ S — векторная обводка буквы из логотипа X Swift
 Photoshop (VM windows на NETH-1, Photoshop 2024 25.12): split.py режет ds3.svg на слои L-<слой>.svg → PNG (Chrome),
 photoshop/ds.jsx собирает ds-logo.psd (слои bg, D, plank, S, rim). Запуск через COM: photoshop/ds.ps1 в интерактивной сессии
 (schtasks /it), файлы в C:\cft\dslogo. Первый запуск может не дождаться старта Photoshop — повторить.
+
+v4 (0.2.41): S — буква из логотипа X Swift как есть (пиксели оригинала по векторному контуру), без «/», поверх D.
+Фон — фон X Swift (blue) без знака. Слои: bg | D | тень S | S. Генерация — xswift/tools/logo/layers (compose.py, with_plank=False).
