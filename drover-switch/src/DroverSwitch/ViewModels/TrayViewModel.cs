@@ -25,6 +25,7 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
     private readonly AppSettings _settings;
     private readonly DispatcherTimer _timer;
     private readonly DispatcherTimer _updateCheckTimer;
+    private readonly DispatcherTimer _chromeRegionTimer;
     private int _consecutiveActiveFailures;
     private DateTime _lastAllOfflineNotification = DateTime.MinValue;
     private bool _droverJustAutoInstalled;
@@ -39,7 +40,7 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
         {
             try
             {
-                var b = new ProxyBridge(port, TelegramUpstream) { LocalPage = XSwiftPage };
+                var b = new ProxyBridge(port, TelegramUpstream) { LocalPage = XSwiftPage, LocalApi = r => XSwiftLinkInstance.HandleAsync(r)! };
                 b.Start();
                 _bridge = b;
                 return;
@@ -146,6 +147,12 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
         // Like Discord itself: look for a new release every 30 s (cheap - see UpdateChecker's ETag caching).
         _updateCheckTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
         _updateCheckTimer.Tick += async (_, _) => await CheckForUpdatesAsync(isStartupCheck: false);
+
+        // Gemini in Chrome: re-apply the region after Chrome updates (only while Chrome is closed).
+        _chromeRegionTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(5) };
+        _chromeRegionTimer.Tick += async (_, _) => await MaintainChromeRegionAsync();
+        _chromeRegionTimer.Start();
+        _ = MaintainChromeRegionAsync();
     }
 
     public void Start()
@@ -210,6 +217,55 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
 
     private InstalledBrowser? SelectedBrowser => Browsers.FirstOrDefault(b => b.IsSelected)?.Browser;
 
+    // ---------------------------------------------------------------- Gemini in Chrome (region)
+
+    public bool ChromeGeminiEnabled
+    {
+        get => _settings.ChromeGeminiRegion;
+        set
+        {
+            if (_settings.ChromeGeminiRegion == value)
+                return;
+            _settings.ChromeGeminiRegion = value;
+            Save();
+            OnPropertyChanged();
+            _ = MaintainChromeRegionAsync();
+            if (ChromeRegion.IsRunning())
+                NotificationRequested?.Invoke(value
+                    ? "Регион Chrome сменится на США, когда Chrome будет закрыт (или нажмите «Передать прокси» — Chrome перезапустится)."
+                    : "Регион Chrome вернётся, когда Chrome будет закрыт.");
+        }
+    }
+
+    private int _chromeRegionBusy;
+    private async Task MaintainChromeRegionAsync()
+    {
+        if (System.Threading.Interlocked.Exchange(ref _chromeRegionBusy, 1) == 1) return;
+        try
+        {
+            if (!_settings.ChromeGeminiRegion && !_settings.ChromeRegionSaved) return;
+            if (await Task.Run(() => ChromeRegion.Maintain(_settings)))
+                Save();
+        }
+        catch { /* best effort */ }
+        finally { System.Threading.Interlocked.Exchange(ref _chromeRegionBusy, 0); }
+    }
+
+    /// <summary>Closes Chrome normally, sets the region, starts Chrome again with the last session and the page.</summary>
+    private async Task RestartChromeWithRegionAsync(string url)
+    {
+        var closed = await ChromeRegion.CloseAsync(TimeSpan.FromSeconds(20));
+        if (!closed)
+        {
+            MessageBox.Show("Chrome не закрылся полностью — похоже, он работает в фоне (значок в трее). " +
+                            "Закройте его через «Выход» и нажмите «Передать прокси» ещё раз.", "Gemini в Chrome",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        await MaintainChromeRegionAsync();
+        ChromeRegion.Start(url);
+    }
+
     /// <summary>X Swift's store page in the selected browser: Firefox Add-ons for Firefox and its forks,
     /// Chrome Web Store for Chromium browsers (Edge, Chrome, Brave, Yandex, Opera, Vivaldi …).</summary>
     private void OpenXSwiftStore()
@@ -260,7 +316,82 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
             _xswiftNonceUntil = DateTime.UtcNow.AddMinutes(2);
         }
         var url = _bridge.Url + "/xswift?n=" + nonce;
+        if (_settings.ChromeGeminiRegion && SelectedBrowser is { } cb && ChromeRegion.IsGoogleChrome(cb.ExePath) && !ChromeRegion.IsApplied())
+        {
+            if (ChromeRegion.IsRunning())
+            {
+                var r = MessageBox.Show("Чтобы в Chrome появилась кнопка Gemini, DroverSwitch сменит регион Chrome на США. " +
+                                        "Для этого Chrome нужно перезапустить — открытые вкладки восстановятся.\n\nПерезапустить Chrome сейчас?",
+                    "Gemini в Chrome", MessageBoxButton.YesNo, MessageBoxImage.Question);
+                if (r == MessageBoxResult.Yes)
+                {
+                    _ = RestartChromeWithRegionAsync(url);
+                    return;
+                }
+            }
+            else
+            {
+                _ = MaintainChromeRegionAsync().ContinueWith(_ => Application.Current?.Dispatcher.BeginInvoke(() => cb.Open(url)));
+                return;
+            }
+        }
         if (SelectedBrowser is { } b) b.Open(url); else OpenUrl(url);
+    }
+
+    // ---- "Синк с X Swift": the extension's calls to /xswift/api (Services/XSwiftLink, docs/xswift-link.md) ----
+    private XSwiftLink? _xswiftLink;
+    private XSwiftLink XSwiftLinkInstance => _xswiftLink ??= new XSwiftLink(_settings, Save, () => _bridge?.Port ?? _settings.BridgePort,
+        AskXSwiftPair, AddOrUpdateFromXSwift);
+
+    private bool AskXSwiftPair(string origin)
+    {
+        var browser = origin.StartsWith("moz-", StringComparison.Ordinal) ? "Firefox / Zen" : "Chrome / Edge / Яндекс";
+        var r = MessageBox.Show(
+            $"Расширение X Swift ({browser}) просит подключиться к DroverSwitch.\n\n" +
+            "После разрешения оно сможет:\n" +
+            $" • брать выход DroverSwitch — мост 127.0.0.1:{_bridge?.Port ?? _settings.BridgePort} (активный профиль);\n" +
+            " • отправлять сюда свои прокси (добавляются профилями).\n\n" +
+            "Если вы не нажимали «Подключить» в X Swift — нажмите «Нет».\n\nРазрешить?",
+            "X Swift → DroverSwitch", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No,
+            MessageBoxOptions.DefaultDesktopOnly);
+        if (r != MessageBoxResult.Yes)
+            return false;
+        if (!XSwiftEnabled)
+            XSwiftEnabled = true;
+        NotificationRequested?.Invoke("X Swift подключён к DroverSwitch.");
+        return true;
+    }
+
+    /// <summary>A proxy sent from X Swift: same host:port as an existing profile → its URL is updated (name kept),
+    /// otherwise a new profile (name auto-suffixed on a clash).</summary>
+    private (string Name, bool Updated)? AddOrUpdateFromXSwift(string label, string url)
+    {
+        var p = ParsedProxy.Parse(url);
+        var existing = _settings.Profiles.FirstOrDefault(x =>
+        {
+            var q = ParsedProxy.Parse(x.ProxyUrl);
+            return q.IsSpecified && q.Host.Equals(p.Host, StringComparison.OrdinalIgnoreCase) && q.Port == p.Port;
+        });
+        string name;
+        if (existing is not null)
+        {
+            existing.ProxyUrl = url;
+            name = existing.Name;
+            if (string.Equals(_settings.ActiveProfileName, name, StringComparison.OrdinalIgnoreCase))
+                _ = RunCheckCycleAsync();
+            RebuildProfilesCollection();
+            Save();
+        }
+        else
+        {
+            name = label;
+            var suffix = 2;
+            while (_settings.Profiles.Any(x => x.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
+                name = $"{label} ({suffix++})";
+            AddProfiles(new[] { new ProxyProfile { Name = name, ProxyUrl = url } });
+        }
+        NotificationRequested?.Invoke(existing is not null ? $"X Swift обновил прокси «{name}»." : $"X Swift добавил прокси «{name}».");
+        return (name, existing is not null);
     }
 
     private string? XSwiftPage(string path)
@@ -290,16 +421,27 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
         var proxies = _settings.Profiles
             .Where(p => ParsedProxy.Parse(p.ProxyUrl).IsSpecified)
             .OrderByDescending(p => string.Equals(p.Name, active, StringComparison.OrdinalIgnoreCase))
-            .Select(p => new { label = p.Name, url = p.ProxyUrl, active = string.Equals(p.Name, active, StringComparison.OrdinalIgnoreCase) })
+            .Select(p =>
+            {
+                // в зашифрованном виде — токен X Swift (key::iv:data), host:port открыто только для подписи
+                var pp = ParsedProxy.Parse(p.ProxyUrl);
+                return new
+                {
+                    label = p.Name,
+                    hp = $"{pp.Host}:{pp.Port}",
+                    token = XSwiftToken.Encrypt(XSwiftToken.FromUrl(p.ProxyUrl, p.Name), XSwiftToken.RandomKey(), withKey: true),
+                    active = string.Equals(p.Name, active, StringComparison.OrdinalIgnoreCase),
+                };
+            })
             .ToList();
-        var payload = System.Text.Json.JsonSerializer.Serialize(new { v = 2, source = "DroverSwitch", proxies });
+        var payload = System.Text.Json.JsonSerializer.Serialize(new { v = 3, source = "DroverSwitch", proxies });
         var attr = System.Net.WebUtility.HtmlEncode(payload);
         return head + $"<meta name=\"xswift-handoff\" content=\"{attr}\">" + style +
                "<body><main><h2>Передача прокси в X Swift</h2>" +
                $"<p id=\"s\">X Swift должен спросить, добавить ли прокси из DroverSwitch ({proxies.Count}).</p>" +
                "<p>Если ничего не появилось — X Swift не установлен в этом браузере или его версия ещё не умеет принимать прокси от DroverSwitch. " +
                stores + "</p>" +
-               "<p>Прокси передаются как обычные настройки (адрес, порт, логин и пароль) — дальше X Swift работает с ними сам, без DroverSwitch.</p>" +
+               "<p>Прокси передаются зашифрованными токенами X Swift — дальше X Swift работает с ними сам, без DroverSwitch.</p>" +
                "</main></body></html>";
     }
 

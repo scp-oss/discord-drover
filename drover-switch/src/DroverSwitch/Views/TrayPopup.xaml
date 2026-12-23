@@ -490,6 +490,16 @@
                             </StackPanel>
                         </Button>
                     </Grid>
+                    <Grid Margin="0,8,0,0" Visibility="{Binding XSwiftEnabled, Converter={StaticResource BoolToVis}}"
+                          ToolTip="Меняет регион Google Chrome на США (пока Chrome закрыт), чтобы появилась кнопка Gemini. Трафик Gemini везёт X Swift через ваш прокси. Выключите — регион вернётся.">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="Gemini в Chrome (регион Chrome — США)" FontSize="12" VerticalAlignment="Center"
+                                   Foreground="{StaticResource TextSecondaryBrush}" />
+                        <ui:ToggleSwitch Grid.Column="1" IsChecked="{Binding ChromeGeminiEnabled}" />
+                    </Grid>
                 </StackPanel>
             </Border>
         </Grid>

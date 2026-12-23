@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -86,6 +87,45 @@ public sealed class ProxyBridge : IDisposable
                 var hostLine = Array.Find(lines, l => l.StartsWith("Host:", StringComparison.OrdinalIgnoreCase));
                 var hostVal = hostLine?[5..].Trim() ?? "";
                 var local = hostVal.StartsWith("127.0.0.1", StringComparison.Ordinal) || hostVal.StartsWith("localhost", StringComparison.OrdinalIgnoreCase);
+                if (local && LocalApi is not null && target.StartsWith("/xswift/api/", StringComparison.Ordinal))
+                {
+                    var hdr = new System.Collections.Generic.Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var l in lines.Skip(1))
+                    {
+                        var c = l.IndexOf(':');
+                        if (c > 0) hdr[l[..c].Trim()] = l[(c + 1)..].Trim();
+                    }
+                    var len = hdr.TryGetValue("Content-Length", out var cl) && int.TryParse(cl, out var n0) ? n0 : 0;
+                    if (len < 0 || len > 16384)
+                    {
+                        await Reply(cs, "413 Payload Too Large");
+                        return;
+                    }
+                    var reqBody = new byte[len];
+                    var got = Math.Min(rest.Length, len);
+                    Array.Copy(rest, reqBody, got);
+                    using (var t = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token))
+                    {
+                        t.CancelAfter(TimeSpan.FromSeconds(10));
+                        while (got < len)
+                        {
+                            var r = await cs.ReadAsync(reqBody.AsMemory(got), t.Token);
+                            if (r <= 0) return;
+                            got += r;
+                        }
+                    }
+                    var path = target.Split('?')[0];
+                    LocalResponse? resp;
+                    try { resp = await LocalApi(new LocalRequest(method.ToUpperInvariant(), path, hdr, Encoding.UTF8.GetString(reqBody))); }
+                    catch { resp = new LocalResponse(500, "application/json", "{\"error\":\"internal\"}"); }
+                    resp ??= new LocalResponse(404, "application/json", "{\"error\":\"not found\"}");
+                    var rb = Encoding.UTF8.GetBytes(resp.Body);
+                    await cs.WriteAsync(Encoding.ASCII.GetBytes(
+                        $"HTTP/1.1 {resp.Status} {Reason(resp.Status)}\r\nContent-Type: {resp.ContentType}\r\nCache-Control: no-store\r\n" +
+                        $"X-Content-Type-Options: nosniff\r\nContent-Length: {rb.Length}\r\nConnection: close\r\n\r\n"), _cts.Token);
+                    await cs.WriteAsync(rb, _cts.Token);
+                    return;
+                }
                 var html = local ? LocalPage?.Invoke(target) : null;
                 if (html is null)
                 {
@@ -200,6 +240,22 @@ public sealed class ProxyBridge : IDisposable
 
     /// <summary>Path → HTML for requests sent to the bridge itself; null = 404.</summary>
     public Func<string, string?>? LocalPage { get; set; }
+
+    /// <summary>A call to the bridge's own JSON API (/xswift/api/*, see <see cref="XSwiftLink"/>).</summary>
+    public sealed record LocalRequest(string Method, string Path, System.Collections.Generic.IReadOnlyDictionary<string, string> Headers, string Body)
+    {
+        public string Header(string name) => Headers.TryGetValue(name, out var v) ? v : "";
+    }
+
+    public sealed record LocalResponse(int Status, string ContentType, string Body);
+
+    public Func<LocalRequest, Task<LocalResponse?>>? LocalApi { get; set; }
+
+    private static string Reason(int s) => s switch
+    {
+        200 => "OK", 400 => "Bad Request", 401 => "Unauthorized", 403 => "Forbidden", 404 => "Not Found",
+        409 => "Conflict", 429 => "Too Many Requests", _ => "Error",
+    };
 
     private static Task Reply(NetworkStream s, string status) =>
         s.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {status}\r\n\r\n")).AsTask();

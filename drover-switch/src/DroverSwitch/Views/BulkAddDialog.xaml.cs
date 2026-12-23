@@ -35,6 +35,24 @@ public partial class BulkAddDialog : Wpf.Ui.Controls.FluentWindow
             if (line.Length == 0)
                 continue;
 
+            // Токен X Swift ("[ключ::]iv:данные"), можно с именем перед ним: "имя токен"
+            {
+                var sp = line.IndexOfAny(new[] { ' ', '\t' });
+                var tokPart = sp > 0 && Services.XSwiftToken.LooksLike(line[(sp + 1)..]) ? line[(sp + 1)..].Trim() : line;
+                if (Services.XSwiftToken.LooksLike(tokPart))
+                {
+                    var cfg = Services.XSwiftToken.Decrypt(tokPart);
+                    if (cfg is null || cfg.Scheme is not ("http" or "socks5"))
+                    {
+                        badLines.Add(line.Length > 40 ? line[..40] + "…" : line);
+                        continue;
+                    }
+                    var tn = sp > 0 && tokPart != line ? line[..sp].Trim() : cfg.Label;
+                    profiles.Add(new ProxyProfile { Name = string.IsNullOrWhiteSpace(tn) ? $"{cfg.Host}:{cfg.Port}" : tn, ProxyUrl = Services.XSwiftToken.ToUrl(cfg) });
+                    continue;
+                }
+            }
+
             // Optional "name url", separated by the first run of whitespace - if the first token
             // doesn't parse as a proxy on its own, treat the whole line as just the URL instead.
             string? name = null;
@@ -63,7 +81,7 @@ public partial class BulkAddDialog : Wpf.Ui.Controls.FluentWindow
 
         if (profiles.Count == 0)
         {
-            ShowError("Не найдено ни одной распознанной строки. Формат: [имя] protocol://host:port");
+            ShowError("Не найдено ни одной распознанной строки. Формат: [имя] protocol://host:port или токен X Swift");
             return;
         }
 

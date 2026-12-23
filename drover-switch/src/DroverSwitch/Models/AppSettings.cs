@@ -22,6 +22,18 @@ public class AppSettings
     /// <summary>X Swift (our browser extension) block: store links and "передать прокси".</summary>
     public bool XSwiftEnabled { get; set; }
 
+    /// <summary>Browser extensions allowed to talk to the bridge's /xswift/api (Services/XSwiftLink).</summary>
+    public List<XSwiftPairing> XSwiftPairings { get; set; } = new();
+
+    /// <summary>Gemini in Chrome: keep Google Chrome's region at "us" (Services/ChromeRegion) so the Gemini button
+    /// shows up; X Swift carries the Gemini traffic itself.</summary>
+    public bool ChromeGeminiRegion { get; set; }
+
+    /// <summary>Chrome's own region before we changed it (null = there was none), restored when turned off.</summary>
+    public string? ChromeRegionOriginal { get; set; }
+
+    public bool ChromeRegionSaved { get; set; }
+
     public int TgWsPort { get; set; } = 1443;
 
     /// <summary>32 hex chars, generated once on first enable - changing it would break proxies already
@@ -42,4 +54,15 @@ public class AppSettings
             new() { Name = "Прямое соединение", ProxyUrl = "" },
         },
     };
+}
+
+public class XSwiftPairing
+{
+    /// <summary>chrome-extension://&lt;id&gt; or moz-extension://&lt;uuid&gt;.</summary>
+    public string Origin { get; set; } = "";
+
+    /// <summary>SHA-256 (hex) of the token the extension holds; the token itself is not stored.</summary>
+    public string? TokenSha256 { get; set; }
+
+    public System.DateTime Added { get; set; }
 }

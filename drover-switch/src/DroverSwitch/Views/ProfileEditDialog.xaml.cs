@@ -35,6 +35,20 @@ public partial class ProfileEditDialog : Wpf.Ui.Controls.FluentWindow
         var name = NameBox.Text.Trim();
         var url = UrlBox.Text.Trim();
 
+        // Токен X Swift вместо адреса — расшифровываем в обычный адрес, имя берём из токена
+        if (Services.XSwiftToken.LooksLike(url))
+        {
+            var cfg = Services.XSwiftToken.Decrypt(url);
+            if (cfg is null || cfg.Scheme is not ("http" or "socks5"))
+            {
+                ShowError("Не удалось расшифровать токен X Swift (или это HTTPS-прокси — Drover его не поддерживает).");
+                return;
+            }
+            url = Services.XSwiftToken.ToUrl(cfg);
+            if (name.Length == 0)
+                name = cfg.Label.Length > 0 ? cfg.Label : $"{cfg.Host}:{cfg.Port}";
+        }
+
         if (name.Length == 0)
         {
             ShowError("Укажите название конфига.");
