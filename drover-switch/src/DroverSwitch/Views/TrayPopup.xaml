@@ -157,7 +157,8 @@
                     </StackPanel>
                 </StackPanel>
 
-                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Top" Margin="6,0,-4,0">
+                <StackPanel Grid.Column="2" VerticalAlignment="Top" Margin="6,0,-4,0">
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                     <!-- "+ Добавить": the one accented action in the header -->
                     <Button Style="{StaticResource BoxBtnPrimary}" Height="30" Padding="10,0" Margin="0,0,4,0"
                             Command="{Binding AddProfileCommand}" ToolTip="Добавить прокси">
@@ -177,6 +178,31 @@
                     <Button Style="{StaticResource IconBtn}" Command="{Binding ExitCommand}" ToolTip="Выход">
                         <Viewbox Width="16" Height="16"><Canvas Width="24" Height="24"><Path Style="{StaticResource Ico}" Data="{StaticResource IcoClose}" /></Canvas></Viewbox>
                     </Button>
+                </StackPanel>
+                <!-- переключатели — компактно в шапке (раньше две отдельные плашки) -->
+                <Grid Margin="0,6,4,0" HorizontalAlignment="Right">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right"
+                                ToolTip="Автопереключение: если активный прокси недоступен, DroverSwitch сам переходит на рабочий">
+                        <Polygon Points="6,0 0,9 4,9 3,16 10,6 6,6" Width="8" Height="12" Stretch="Uniform"
+                                 Fill="{StaticResource AccentBrush}" Margin="0,0,5,0" VerticalAlignment="Center" />
+                        <TextBlock Text="Автосмена" FontSize="11" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
+                    </StackPanel>
+                    <ui:ToggleSwitch Grid.Column="1" IsChecked="{Binding AutoModeEnabled}" Margin="8,0,0,0"
+                                     ToolTip="Автопереключение при недоступности" />
+                    <TextBlock Grid.Row="1" Text="С Windows" FontSize="11" VerticalAlignment="Center" HorizontalAlignment="Right"
+                               Foreground="{StaticResource TextSecondaryBrush}" Margin="0,4,0,0"
+                               ToolTip="Запускать DroverSwitch вместе с Windows" />
+                    <ui:ToggleSwitch Grid.Row="1" Grid.Column="1" IsChecked="{Binding StartWithWindows}" Margin="8,4,0,0"
+                                     ToolTip="Запускать вместе с Windows" />
+                </Grid>
                 </StackPanel>
             </Grid>
 
@@ -249,7 +275,8 @@
                                                VerticalAlignment="Center" />
                                 </StackPanel>
 
-                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <!-- адрес не показываем (как в X Swift) — только в подсказке при наведении -->
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" ToolTip="{Binding MaskedUrl}">
                                     <StackPanel Orientation="Horizontal">
                                         <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="14"
                                                    Foreground="{StaticResource TextPrimaryBrush}" />
@@ -259,8 +286,6 @@
                                             <Canvas Width="24" Height="24"><Path Style="{StaticResource Ico}" Data="{StaticResource IcoTelegram}" Stroke="#2AABEE" /></Canvas>
                                         </Viewbox>
                                     </StackPanel>
-                                    <TextBlock Text="{Binding MaskedUrl}" FontSize="11" TextTrimming="CharacterEllipsis"
-                                               Foreground="{StaticResource TextSecondaryBrush}" Margin="0,1,0,0" />
                                 </StackPanel>
 
                                 <Button Grid.Column="2" Style="{StaticResource IconBtn}" Width="26" Height="26" Margin="6,0,0,0"
@@ -274,39 +299,6 @@
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
             </ScrollViewer>
-
-            <!-- AUTO SWITCH -->
-            <Border Grid.Row="3" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource SurfaceBorderBrush}"
-                    BorderThickness="1" CornerRadius="10" Padding="12,8" Margin="0,2,0,10">
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Polygon Points="6,0 0,9 4,9 3,16 10,6 6,6" Width="10" Height="16" Stretch="Uniform"
-                                 Fill="{StaticResource AccentBrush}" Margin="0,0,8,0" VerticalAlignment="Center" />
-                        <TextBlock Text="Автопереключение при недоступности" VerticalAlignment="Center"
-                                   TextWrapping="Wrap" FontSize="13"
-                                   Foreground="{StaticResource TextPrimaryBrush}" />
-                    </StackPanel>
-                    <ui:ToggleSwitch Grid.Column="1" IsChecked="{Binding AutoModeEnabled}" Margin="10,0,0,0" />
-                </Grid>
-            </Border>
-
-            <!-- AUTOSTART -->
-            <Border Grid.Row="4" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource SurfaceBorderBrush}"
-                    BorderThickness="1" CornerRadius="10" Padding="12,8" Margin="0,0,0,10">
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="0" Text="Запускать вместе с Windows" VerticalAlignment="Center"
-                               TextWrapping="Wrap" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
-                    <ui:ToggleSwitch Grid.Column="1" IsChecked="{Binding StartWithWindows}" Margin="10,0,0,0" />
-                </Grid>
-            </Border>
 
             <!-- TELEGRAM + DISCORD: two boxes, two icon buttons each (tooltips name the action) -->
             <Grid Grid.Row="5">
