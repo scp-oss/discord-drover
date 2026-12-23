@@ -9,7 +9,8 @@ namespace DroverSwitch.Services;
 /// shortcuts, the "Installed apps" entry and, once this process has exited, the install folder itself.</summary>
 public static class ShellIntegration
 {
-    private const string DisplayName = "Discord Drover";
+    private const string DisplayName = "Drover Switch";
+    private const string OldDisplayName = "Discord Drover"; // up to 0.2.38
     private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\DroverSwitch";
 
     public const string UninstallArg = "--uninstall";
@@ -18,8 +19,11 @@ public static class ShellIntegration
     {
         foreach (var folder in new[] { Environment.SpecialFolder.Programs, Environment.SpecialFolder.DesktopDirectory })
         {
-            try { File.Delete(Path.Combine(Environment.GetFolderPath(folder), DisplayName + ".lnk")); }
-            catch { /* not there */ }
+            foreach (var name in new[] { DisplayName, OldDisplayName })
+            {
+                try { File.Delete(Path.Combine(Environment.GetFolderPath(folder), name + ".lnk")); }
+                catch { /* not there */ }
+            }
         }
         try { Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, throwOnMissingSubKey: false); }
         catch { /* not there */ }

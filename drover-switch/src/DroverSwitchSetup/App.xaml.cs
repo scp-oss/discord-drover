@@ -47,8 +47,8 @@ public partial class App : Application
         }
 
         MessageBox.Show(
-            $"Установка Discord Drover столкнулась с ошибкой:\n\n{ex?.Message}\n\nПодробности: {CrashLogPath}",
-            "Discord Drover Setup",
+            $"Установка Drover Switch столкнулась с ошибкой:\n\n{ex?.Message}\n\nПодробности: {CrashLogPath}",
+            "Drover Switch Setup",
             MessageBoxButton.OK,
             MessageBoxImage.Error);
     }

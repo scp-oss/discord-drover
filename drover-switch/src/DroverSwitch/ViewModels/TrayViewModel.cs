@@ -161,10 +161,10 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
         // actually started - say so once. Skipped for an autostart launch (Windows itself starting
         // it silently at login is the expected, unremarkable case).
         if (!AutostartService.IsAutostartLaunch(Environment.GetCommandLineArgs()))
-            NotificationRequested?.Invoke("Discord Drover запущен — ищите его значок в трее.");
+            NotificationRequested?.Invoke("Drover Switch запущен — ищите его значок в трее.");
 
         if (_droverJustAutoInstalled)
-            NotificationRequested?.Invoke("Discord Drover установлен автоматически.");
+            NotificationRequested?.Invoke("Drover Switch установлен автоматически.");
         if (_droverJustUpgraded)
             NotifyDroverUpdated();
 
@@ -788,7 +788,7 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
 
         if ((originalName is null || isRename) && nameTaken)
         {
-            MessageBox.Show($"Конфиг с именем «{profile.Name}» уже существует.", "Discord Drover",
+            MessageBox.Show($"Конфиг с именем «{profile.Name}» уже существует.", "Drover Switch",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
@@ -848,7 +848,7 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
 
     private void RemoveProfile(ProfileItemViewModel item)
     {
-        if (MessageBox.Show($"Удалить прокси «{item.Name}»?", "Discord Drover",
+        if (MessageBox.Show($"Удалить прокси «{item.Name}»?", "Drover Switch",
                 MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
             return;
 
@@ -870,7 +870,7 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
 
         var confirm = MessageBox.Show(
             "Закрыть Discord?",
-            "Discord Drover",
+            "Drover Switch",
             MessageBoxButton.YesNo,
             MessageBoxImage.Question);
         if (confirm != MessageBoxResult.Yes)
@@ -889,7 +889,7 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
 
     public const string RestartArg = "--restart";
 
-    /// <summary>Tray menu "Перезапустить Discord Drover": starts a new copy with --restart (it waits until
+    /// <summary>Tray menu "Перезапустить Drover Switch": starts a new copy with --restart (it waits until
     /// this one has released the single-instance lock and the bridge port) and exits.</summary>
     private void RestartSelf()
     {
@@ -902,7 +902,7 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
         }
         catch
         {
-            MessageBox.Show("Не удалось перезапустить Discord Drover.", "Discord Drover", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show("Не удалось перезапустить Drover Switch.", "Drover Switch", MessageBoxButton.OK, MessageBoxImage.Error);
             return;
         }
         Application.Current.Shutdown();
@@ -931,7 +931,7 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
                 $"Очистить кеш Discord ({before / 1048576.0:N0} МБ)?" +
                 (running.Count > 0 ? "\n\nDiscord будет закрыт и запущен снова." : "") +
                 "\n\nВход и настройки Discord останутся.",
-                "Discord Drover", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                "Drover Switch", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
             return;
 
         if (running.Count > 0)
@@ -976,7 +976,7 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
         {
             var confirm = MessageBox.Show(
                 "Discord будет закрыт и перезапущен, чтобы применить новый прокси. Продолжить?",
-                "Discord Drover",
+                "Drover Switch",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Question);
             if (confirm != MessageBoxResult.Yes)
@@ -1014,7 +1014,7 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
 
         if (exePath is null)
         {
-            MessageBox.Show("Не найден Discord.exe.", "Discord Drover", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show("Не найден Discord.exe.", "Drover Switch", MessageBoxButton.OK, MessageBoxImage.Warning);
             return false;
         }
 
@@ -1025,7 +1025,7 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
         }
         catch
         {
-            MessageBox.Show("Не удалось запустить Discord.", "Discord Drover", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show("Не удалось запустить Discord.", "Drover Switch", MessageBoxButton.OK, MessageBoxImage.Error);
             return false;
         }
     }
@@ -1238,7 +1238,7 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
         }
         catch
         {
-            MessageBox.Show("Не удалось запустить установщик обновления.", "Discord Drover",
+            MessageBox.Show("Не удалось запустить установщик обновления.", "Drover Switch",
                 MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
@@ -1254,7 +1254,7 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
         {
             var closeConfirm = MessageBox.Show(
                 "Discord сейчас запущен — version.dll нельзя удалить, пока он работает. Закрыть Discord и продолжить удаление?",
-                "Удалить Discord Drover",
+                "Удалить Drover Switch",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Warning);
             if (closeConfirm != MessageBoxResult.Yes)
@@ -1267,7 +1267,7 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
             {
                 MessageBox.Show(
                     "Не удалось закрыть Discord. Закройте его вручную и повторите удаление.",
-                    "Discord Drover",
+                    "Drover Switch",
                     MessageBoxButton.OK,
                     MessageBoxImage.Error);
                 return;
@@ -1278,7 +1278,7 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
             "Будут удалены drover.ini, version.dll, drover-packet.bin и drover-switch.ini из всех " +
             "найденных папок Discord, а также настройки самого DroverSwitch. Discord вернётся к " +
             "прямому соединению без прокси. Это необратимо. Продолжить?",
-            "Удалить Discord Drover",
+            "Удалить Drover Switch",
             MessageBoxButton.YesNo,
             MessageBoxImage.Warning);
         if (confirm != MessageBoxResult.Yes)
@@ -1302,15 +1302,15 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
         if (lockedFiles.Count > 0)
         {
             MessageBox.Show(
-                "Discord Drover удалён, но не удалось удалить файлы (возможно, заняты другим процессом):\n\n" +
+                "Drover Switch удалён, но не удалось удалить файлы (возможно, заняты другим процессом):\n\n" +
                 string.Join("\n", lockedFiles),
-                "Discord Drover",
+                "Drover Switch",
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
         }
         else
         {
-            MessageBox.Show("Discord Drover удалён.", "Discord Drover", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show("Drover Switch удалён.", "Drover Switch", MessageBoxButton.OK, MessageBoxImage.Information);
         }
 
         Application.Current.Shutdown();
@@ -1341,7 +1341,7 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
         {
             MessageBox.Show(
                 "Discord не найден на этом компьютере.",
-                "Discord Drover",
+                "Drover Switch",
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
             return;
@@ -1483,7 +1483,7 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
         if (!TakeAutoRestart("Drover обновлён, но Discord недавно уже перезапускался автоматически."))
             return;
         RestartDiscord(skipConfirm: true);
-        NotificationRequested?.Invoke("Discord Drover обновлён — Discord перезапущен.");
+        NotificationRequested?.Invoke("Drover обновлён — Discord перезапущен.");
     }
 
     private async Task RunCheckCycleAsync()

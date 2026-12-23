@@ -93,7 +93,7 @@ public partial class BulkAddDialog : Wpf.Ui.Controls.FluentWindow
 
             var proceed = MessageBox.Show(
                 $"Будет добавлено {profiles.Count}. Не распознано {badLines.Count}:\n{preview}\n\nПродолжить?",
-                "Discord Drover",
+                "Drover Switch",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Warning);
             if (proceed != MessageBoxResult.Yes)

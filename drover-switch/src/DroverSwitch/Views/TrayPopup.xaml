@@ -5,7 +5,7 @@
     xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
     xmlns:vm="clr-namespace:DroverSwitch.ViewModels"
     xmlns:views="clr-namespace:DroverSwitch.Views"
-    Title="Discord Drover"
+    Title="Drover Switch"
     Width="380"
     SizeToContent="Height"
     WindowStyle="None"
@@ -138,14 +138,11 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <Border Grid.Column="0" Width="40" Height="40" CornerRadius="10"
-                        Background="{StaticResource AccentGradientBrush}" VerticalAlignment="Top">
-                    <Ellipse Width="14" Height="14" Fill="White" Opacity="0.9"
-                             HorizontalAlignment="Center" VerticalAlignment="Center" />
-                </Border>
+                <Image Grid.Column="0" Source="/Resources/ds-logo.png" Width="40" Height="40" VerticalAlignment="Top"
+                       RenderOptions.BitmapScalingMode="HighQuality" />
 
                 <StackPanel Grid.Column="1" Margin="12,0,0,0">
-                    <TextBlock Text="Discord Drover" FontSize="17" FontWeight="SemiBold"
+                    <TextBlock Text="Drover Switch" FontSize="17" FontWeight="SemiBold"
                                Foreground="{StaticResource TextPrimaryBrush}" />
                     <TextBlock Text="{Binding StatusHint}" FontSize="12" TextWrapping="Wrap"
                                Foreground="{StaticResource TextSecondaryBrush}" Margin="0,2,0,0" />

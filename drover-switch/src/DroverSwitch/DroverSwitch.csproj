@@ -14,7 +14,7 @@
     <!-- Bump this alongside the GitHub release tag (drover-switch-vX.Y.Z) - keep them in sync so
          the exe's own file properties (right-click - Properties - Details) always match the
          release it came from. -->
-    <Version>0.2.38</Version>
+    <Version>0.2.39</Version>
     <ApplicationIcon>Resources\DroverSwitch.ico</ApplicationIcon>
   </PropertyGroup>
 
@@ -33,6 +33,7 @@
          run. Condition means a local build without that fetch step still compiles fine - auto-
          install just silently does nothing until the resource is actually present. -->
     <Resource Include="Resources\xswift-logo.png" />
+    <Resource Include="Resources\ds-logo.png" />
     <EmbeddedResource Include="Resources\version.dll" Condition="Exists('Resources\version.dll')" />
     <EmbeddedResource Include="Resources\drover-packet.bin" Condition="Exists('Resources\drover-packet.bin')" />
   </ItemGroup>

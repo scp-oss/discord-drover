@@ -4,7 +4,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
     xmlns:local="clr-namespace:DroverSwitchSetup"
-    Title="Discord Drover Setup"
+    Title="Drover Switch Setup"
     Width="340"
     SizeToContent="Height"
     MinHeight="0"
@@ -37,12 +37,9 @@
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
-                <Border Grid.Column="0" Width="32" Height="32" CornerRadius="9"
-                        Background="{StaticResource AccentGradientBrush}" VerticalAlignment="Center">
-                    <Ellipse Width="11" Height="11" Fill="White" Opacity="0.9"
-                             HorizontalAlignment="Center" VerticalAlignment="Center" />
-                </Border>
-                <TextBlock Grid.Column="1" Text="Discord Drover" FontSize="16" FontWeight="SemiBold"
+                <Image Grid.Column="0" Source="/Resources/ds-logo.png" Width="32" Height="32" VerticalAlignment="Center"
+                       RenderOptions.BitmapScalingMode="HighQuality" />
+                <TextBlock Grid.Column="1" Text="Drover Switch" FontSize="16" FontWeight="SemiBold"
                            Foreground="{StaticResource TextPrimaryBrush}"
                            VerticalAlignment="Center" Margin="12,0,0,0" />
             </Grid>

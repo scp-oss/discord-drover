@@ -79,7 +79,7 @@ public partial class SetupWindow : Wpf.Ui.Controls.FluentWindow, INotifyProperty
 
             if (!File.Exists(InstalledExePath))
             {
-                StatusText = "Устанавливаю Discord Drover...";
+                StatusText = "Устанавливаю Drover Switch...";
                 await ExtractEmbeddedExeAsync();
                 WriteVersionMarker(bundledVersion);
                 SetupShell.Apply(InstalledExePath, InstallDir, bundledVersion);
@@ -99,7 +99,7 @@ public partial class SetupWindow : Wpf.Ui.Controls.FluentWindow, INotifyProperty
                 // A running DroverSwitch (and the tg-ws-proxy.exe it started) keeps DroverSwitch.exe
                 // locked - always close it right here, without asking: the update can't be applied
                 // otherwise, and it is relaunched automatically a moment later anyway.
-                StatusText = $"Обновляю Discord Drover до {bundledVersion}...";
+                StatusText = $"Обновляю Drover Switch до {bundledVersion}...";
                 await TerminateRunningInstanceAsync();
                 await ExtractEmbeddedExeAsync();
                 WriteVersionMarker(bundledVersion);
@@ -114,12 +114,12 @@ public partial class SetupWindow : Wpf.Ui.Controls.FluentWindow, INotifyProperty
             if (IsAlreadyRunning())
             {
                 IsBusy = false;
-                StatusText = "Discord Drover уже запущен — смотрите значок в трее.";
+                StatusText = "Drover Switch уже запущен — смотрите значок в трее.";
                 await Task.Delay(2000);
             }
             else
             {
-                StatusText = "Запускаю Discord Drover...";
+                StatusText = "Запускаю Drover Switch...";
                 LaunchInstalled();
             }
 

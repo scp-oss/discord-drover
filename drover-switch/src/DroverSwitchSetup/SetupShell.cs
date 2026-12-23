@@ -6,12 +6,14 @@ using Microsoft.Win32;
 
 namespace DroverSwitchSetup;
 
-/// <summary>Makes DroverSwitch a regular installed program: "Discord Drover" in the Start menu (and on the
+/// <summary>Makes DroverSwitch a regular installed program: "Drover Switch" in the Start menu (and on the
 /// desktop the first time - a desktop shortcut the user deleted is not brought back by later updates) and an
 /// entry in Windows "Installed apps" whose uninstall runs DroverSwitch.exe --uninstall.</summary>
 internal static class SetupShell
 {
-    internal const string DisplayName = "Discord Drover";
+    internal const string DisplayName = "Drover Switch";
+    /// <summary>Name up to 0.2.38 - its shortcuts are replaced by the new ones.</summary>
+    internal const string OldDisplayName = "Discord Drover";
     internal const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\DroverSwitch";
 
     private static string StartMenuLink => Path.Combine(
@@ -23,9 +25,16 @@ internal static class SetupShell
     {
         try
         {
-            var firstTime = !File.Exists(StartMenuLink);
+            // переименование 0.2.39: ярлыки «Drover Switch» → «Drover Switch» (на рабочем столе — только если был)
+            var oldStart = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), OldDisplayName + ".lnk");
+            var oldDesk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), OldDisplayName + ".lnk");
+            var hadOld = File.Exists(oldStart);
+            var hadOldDesk = File.Exists(oldDesk);
+            try { File.Delete(oldStart); } catch { /* not there */ }
+            try { File.Delete(oldDesk); } catch { /* not there */ }
+            var firstTime = !File.Exists(StartMenuLink) && !hadOld;
             CreateShortcut(StartMenuLink, exePath, installDir);
-            if (firstTime)
+            if (firstTime || hadOldDesk)
                 CreateShortcut(DesktopLink, exePath, installDir);
         }
         catch { /* shortcuts are a convenience - never fail the install over them */ }

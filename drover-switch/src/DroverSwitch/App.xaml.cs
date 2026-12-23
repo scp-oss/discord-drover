@@ -54,8 +54,8 @@ public partial class App : Application
             // (or start its uninstall, when Windows "Installed apps" ran us with --uninstall).
             if (!SignalRunningInstance(uninstall ? UninstallSignalName : ShowSignalName))
                 MessageBox.Show(
-                    "Discord Drover уже запущен — ищите значок в системном трее.",
-                    "Discord Drover",
+                    "Drover Switch уже запущен — ищите значок в системном трее.",
+                    "Drover Switch",
                     MessageBoxButton.OK,
                     MessageBoxImage.Information);
             Shutdown();
@@ -141,7 +141,7 @@ public partial class App : Application
 
         _trayIcon = new TaskbarIcon
         {
-            ToolTipText = "Discord Drover — переключатель прокси",
+            ToolTipText = "Drover Switch — переключатель прокси",
             IconSource = TrayIconFactory.GetDot(ProfileStatus.Unknown),
         };
         _trayIcon.ForceCreate();
@@ -181,9 +181,9 @@ public partial class App : Application
                 openMenuItem,
                 addMenuItem,
                 new MenuItem { Header = "Проверить обновления", Command = _viewModel.CheckUpdatesNowCommand },
-                new MenuItem { Header = "Перезапустить Discord Drover", Command = _viewModel.RestartSelfCommand },
+                new MenuItem { Header = "Перезапустить Drover Switch", Command = _viewModel.RestartSelfCommand },
                 new Separator(),
-                new MenuItem { Header = "Удалить Discord Drover", Command = _viewModel.UninstallCommand },
+                new MenuItem { Header = "Удалить Drover Switch", Command = _viewModel.UninstallCommand },
                 new Separator(),
                 new MenuItem { Header = "Выход", Command = _viewModel.ExitCommand },
             },
@@ -193,7 +193,7 @@ public partial class App : Application
             Dispatcher.Invoke(() => _trayIcon!.IconSource = TrayIconFactory.GetDot(status));
 
         _viewModel.NotificationRequested += message =>
-            Dispatcher.Invoke(() => _trayIcon!.ShowNotification("Discord Drover", message));
+            Dispatcher.Invoke(() => _trayIcon!.ShowNotification("Drover Switch", message));
 
         _viewModel.Start();
     }
