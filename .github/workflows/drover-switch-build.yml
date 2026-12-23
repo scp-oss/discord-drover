@@ -29,6 +29,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: App and setup versions must match
+        shell: pwsh
+        run: |
+          # The setup installs only when its own version is newer than the installed one - a setup left at the
+          # old version never installs, and the app finds the "update" again after every restart (0.2.35).
+          $app = ([xml](Get-Content drover-switch/src/DroverSwitch/DroverSwitch.csproj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+          $setup = ([xml](Get-Content drover-switch/src/DroverSwitchSetup/DroverSwitchSetup.csproj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+          if ($app -ne $setup) { throw "DroverSwitch <Version> $app != DroverSwitchSetup <Version> $setup" }
+          Write-Host "version $app"
+
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
