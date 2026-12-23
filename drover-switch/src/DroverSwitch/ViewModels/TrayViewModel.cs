@@ -157,7 +157,7 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
         {
             Interval = TimeSpan.FromSeconds(Math.Max(5, _settings.CheckIntervalSeconds)),
         };
-        _timer.Tick += async (_, _) => await RunCheckCycleAsync();
+        _timer.Tick += async (_, _) => { OnPropertyChanged(nameof(XSwiftSubtitle)); await RunCheckCycleAsync(); };
 
         // Separate, much less frequent timer - checking GitHub every 20s alongside the proxy
         // health loop would be pointless and could trip API rate limits on a long-running session.
@@ -386,7 +386,11 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
     private XSwiftLink XSwiftLinkInstance => _xswiftLink ??= new XSwiftLink(_settings, Save, () => _bridge?.Port ?? _settings.BridgePort,
         AskXSwiftPair, AddOrUpdateFromXSwift)
     {
-        Delivered = n => Application.Current?.Dispatcher.BeginInvoke(() => NotificationRequested?.Invoke($"X Swift принял прокси ({n}).")),
+        Delivered = (n, auto) => Application.Current?.Dispatcher.BeginInvoke(() =>
+        {
+            NotificationRequested?.Invoke(auto ? $"X Swift получил прокси из DroverSwitch ({n})." : $"X Swift принял прокси ({n}).");
+            OnPropertyChanged(nameof(XSwiftSubtitle));
+        }),
         Paired = () => NativeMessaging.Register(_settings.XSwiftPairings.Select(p => p.Origin)),
     };
 
@@ -1648,7 +1652,17 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
     /// install folder; that mirroring was fragile by construction and this app already installs
     /// itself under %AppData% now too, so keeping all of its own state there is simpler and more
     /// robust than spreading it across two places.</summary>
-    private void Save() => SettingsStore.Save(_settings);
+    private void Save()
+    {
+        SettingsStore.Save(_settings);
+        _xswiftLink?.Poke(); // профили могли измениться — X Swift с автосинхронизацией заберёт их сразу
+    }
+
+    /// <summary>Подпись блока X Swift: подключён ли он сейчас и когда последний раз принял прокси.</summary>
+    public string XSwiftSubtitle =>
+        _xswiftLink is { NmActive: true } l
+            ? "  подключён" + (l.LastSync is { } t ? $" · синхр. {t:HH:mm}" : "")
+            : "  прокси в браузере";
 
     public void Dispose()
     {

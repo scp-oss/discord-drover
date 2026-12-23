@@ -25,6 +25,9 @@ public class AppSettings
     /// <summary>Browser extensions allowed to talk to the bridge's /xswift/api (Services/XSwiftLink).</summary>
     public List<XSwiftPairing> XSwiftPairings { get; set; } = new();
 
+    /// <summary>Автосинхронизация с X Swift: расширение → «версия» списка профилей, которую оно уже приняло.</summary>
+    public Dictionary<string, string> XSwiftSynced { get; set; } = new();
+
     /// <summary>Gemini in Chrome: keep Google Chrome's region at "us" (Services/ChromeRegion) so the Gemini button
     /// shows up; X Swift carries the Gemini traffic itself.</summary>
     public bool ChromeGeminiRegion { get; set; }

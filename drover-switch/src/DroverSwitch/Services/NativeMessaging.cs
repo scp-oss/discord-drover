@@ -19,6 +19,9 @@ public static class NativeMessaging
     public const string HostName = "com.droverswitch.host";
     /// <summary>X Swift в Chrome Web Store.</summary>
     public const string StoreChromeId = "iimmpokfjcfhckdcnplpfklmfmebpfcf";
+    /// <summary>X Swift не из магазина (Disk X, GitHub): постоянный ID от ключа разработчика в manifest.json
+    /// (xswift tools/devkey/public-key.txt).</summary>
+    public const string DevChromeId = "fjbnehiohphbolnpbllejjhmhjmjlpmk";
     /// <summary>X Swift для Firefox / Zen (gecko id).</summary>
     public const string FirefoxId = "x-swift@xswift.ext";
 
@@ -47,7 +50,7 @@ public static class NativeMessaging
         var exe = Environment.ProcessPath;
         if (string.IsNullOrEmpty(exe)) return;
         Directory.CreateDirectory(ManifestDir);
-        var origins = new[] { $"chrome-extension://{StoreChromeId}/" }
+        var origins = new[] { $"chrome-extension://{StoreChromeId}/", $"chrome-extension://{DevChromeId}/" }
             .Concat(chromeOrigins.Where(o => System.Text.RegularExpressions.Regex.IsMatch(o, @"\Achrome-extension://[a-p]{32}\z")).Select(o => o + "/"))
             .Distinct().ToArray();
         var chromeJson = Path.Combine(ManifestDir, HostName + ".chromium.json");

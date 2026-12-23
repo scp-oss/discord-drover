@@ -39,8 +39,10 @@ public sealed class XSwiftLink
     private long _outSeq;
     private DateTime _outUntil;
     private readonly Dictionary<string, long> _pulled = new();   // TokenSha256 → seq, который уже забран
-    /// <summary>Вызывается (не в UI-потоке), когда X Swift забрал отправку: сколько прокси.</summary>
-    public Action<int>? Delivered;
+    /// <summary>Вызывается (не в UI-потоке), когда X Swift забрал прокси: сколько, и была ли это автосинхронизация.</summary>
+    public Action<int, bool>? Delivered;
+    /// <summary>Когда X Swift последний раз принял прокси (для строки в окне).</summary>
+    public DateTime? LastSync { get; private set; }
     /// <summary>После нового подключения кнопкой (обновить манифест хоста Native Messaging).</summary>
     public Action? Paired;
 
@@ -64,11 +66,36 @@ public sealed class XSwiftLink
             _outbox = proxies.ToList();
             _outUntil = DateTime.UtcNow.AddMinutes(10);
             ++_outSeq;
-            var t = _offered;
-            _offered = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            t.TrySetResult();
+            Signal();
             return _outSeq;
         }
+    }
+
+    /// <summary>Профили изменились (вызывается при каждом сохранении настроек): будит ждущих X Swift
+    /// с автосинхронизацией.</summary>
+    public void Poke()
+    {
+        lock (_outLock) Signal();
+    }
+
+    // под _outLock
+    private void Signal()
+    {
+        var t = _offered;
+        _offered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        t.TrySetResult();
+    }
+
+    // Список профилей для автосинхронизации и его «версия» (имена + адреса, без статуса и пингов).
+    private (List<(string Label, string Url, bool Active)> List, string Rev) Snapshot()
+    {
+        var active = _settings.ActiveProfileName;
+        var list = _settings.Profiles
+            .Where(p => ParsedProxy.Parse(p.ProxyUrl).IsSpecified)
+            .Select(p => (p.Name, p.ProxyUrl, string.Equals(p.Name, active, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+        var rev = Sha(string.Join("\n", list.Select(x => x.Name + "\t" + x.ProxyUrl)))[..16];
+        return (list, rev);
     }
 
     /// <summary>Забрал ли какой-нибудь X Swift отправку с этим номером.</summary>
@@ -146,7 +173,8 @@ public sealed class XSwiftLink
                     token = XSwiftToken.Encrypt(XSwiftToken.FromUrl(x.Url, x.Label), k, withKey: false),
                     active = x.Active,
                 }).ToList();
-                Delivered?.Invoke(list.Count);
+                Delivered?.Invoke(list.Count, false);
+                LastSync = DateTime.Now;
                 return Json(200, new { seq, proxies = list });
             }
 
@@ -215,29 +243,57 @@ public sealed class XSwiftLink
             case "wait":
             {
                 var after = b.TryGetProperty("after", out var av) && av.TryGetInt64(out var a0) ? a0 : -1;
-                Task signal;
-                lock (_outLock)
+                var auto = b.TryGetProperty("autoSync", out var au) && au.ValueKind == JsonValueKind.True;
+                var haveRev = Str("haveRev");
+                for (var round = 0; round < 2; round++)
                 {
-                    if (after < 0) after = _pulled.TryGetValue(key, out var d) ? d : 0;
-                    if (_outSeq > after && DateTime.UtcNow <= _outUntil) return NmOffer();
-                    signal = _offered.Task;
+                    Task signal;
+                    lock (_outLock)
+                    {
+                        if (after < 0) after = _pulled.TryGetValue(key, out var d) ? d : 0;
+                        if (_outSeq > after && DateTime.UtcNow <= _outUntil) return NmOffer();
+                        signal = _offered.Task;
+                    }
+                    if (auto)
+                    {
+                        // Профили меняются в UI-потоке — читаем там же.
+                        var (list, rev) = await OnUi(Snapshot);
+                        var acked = await OnUi(() => _settings.XSwiftSynced.TryGetValue(origin, out var r0) ? r0 : "");
+                        if (list.Count > 0 && rev != acked && rev != haveRev)
+                            return Json(200, new
+                            {
+                                ok = true, seq = after, auto = true, rev,
+                                proxies = list.Select(p => new { label = p.Label, url = p.Url, active = p.Active }).ToList(),
+                            });
+                    }
+                    if (round == 1) break;
+                    await Task.WhenAny(signal, Task.Delay(TimeSpan.FromSeconds(25)));
+                    _nmSeen = DateTime.UtcNow;
                 }
-                await Task.WhenAny(signal, Task.Delay(TimeSpan.FromSeconds(25)));
-                _nmSeen = DateTime.UtcNow;
-                lock (_outLock)
-                    return _outSeq > after && DateTime.UtcNow <= _outUntil ? NmOffer() : Json(200, new { ok = true, seq = after, proxies = Array.Empty<object>() });
+                return Json(200, new { ok = true, seq = after, proxies = Array.Empty<object>() });
             }
 
             case "ack":
             {
                 var seq = Num("seq");
+                var rev = Str("rev");
+                var count = (int)Math.Clamp(Num("count"), 0, 1000);
+                if (rev.Length is > 0 and <= 64)
+                {
+                    // автосинхронизация: запомнить, какую версию списка это расширение уже приняло
+                    await OnUi(() => { _settings.XSwiftSynced[origin] = rev; _save(); return true; });
+                    LastSync = DateTime.Now;
+                    if (count > 0) Delivered?.Invoke(count, true);
+                    return Json(200, new { ok = true });
+                }
                 lock (_outLock)
                 {
                     if (seq <= 0 || seq > _outSeq) return Json(400, new { ok = false, error = "bad seq" });
                     if (_pulled.TryGetValue(key, out var d) && d >= seq) return Json(200, new { ok = true });
                     _pulled[key] = seq;
                 }
-                Delivered?.Invoke((int)Math.Clamp(Num("count"), 0, 1000));
+                LastSync = DateTime.Now;
+                Delivered?.Invoke(count, false);
                 return Json(200, new { ok = true });
             }
 

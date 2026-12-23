@@ -65,3 +65,14 @@ X Swift (MV3) ──connectNative('com.droverswitch.host')──► DroverSwitch
   Хост сам присылает `{type:"gone"}` и завершается, когда DroverSwitch закрылся.
 - **X Swift** держит порт открытым, пока DroverSwitch запущен; заодно не засыпает service worker. Пока DroverSwitch не запущен, X Swift не запускает хост: раз в 30 с проверяет мост обычным запросом `status`. Если хоста нет (DroverSwitch старше 0.2.43), X Swift пробует снова через 30 минут, а работает прежний путь через `127.0.0.1` с подключением кнопкой.
 - **«Передать прокси»** без страницы срабатывает, если X Swift на связи по Native Messaging или подключён кнопкой. При Native Messaging прокси приходят за 1–2 секунды.
+
+### Автосинхронизация и постоянный ID (DroverSwitch 0.2.44+, X Swift 1.8.23+)
+
+- **Постоянный ID сборок не из магазина.** В `XSwift/manifest.json` вписан `key` — открытая часть ключа разработчика (`xswift/tools/devkey/public-key.txt`, закрытая — только у сборщика). Поэтому у распакованной копии X Swift (Disk X, GitHub) всегда ID `fjbnehiohphbolnpbllejjhmhjmjlpmk`, и DroverSwitch пускает его без «Подключить». В пакет для Chrome Web Store `key` не попадает (`build.sh`), у магазинной версии свой ID `iimmpokfjcfhckdcnplpfklmfmebpfcf`.
+  - Если распакованная копия раньше стояла без `key`, после обновления у неё будет другой ID. Для Chrome это новое расширение, настройки старого не переносятся: сделать экспорт настроек до обновления и импорт после.
+- **Автосинхронизация** включена по умолчанию; в X Swift её выключает переключатель «🔄 Sync proxies from DroverSwitch automatically» в блоке DroverSwitch.
+  - `subscribe {autoSync}`. Хост ждёт `wait {after, autoSync, haveRev}`. Если «версия» списка профилей DroverSwitch (`rev` — SHA-256 имён и адресов) отличается от принятой этим расширением (`settings.json` → `XSwiftSynced[origin]`), приходит `offer {auto:true, rev, proxies}` — весь список.
+  - X Swift добавляет и обновляет прокси (по host:port или имени), ничего не удаляет. В ответ отправляет `ack {rev, count}`, где `count` — сколько прокси реально изменилось.
+  - Каждое сохранение настроек DroverSwitch будит ждущий `wait` (`XSwiftLink.Poke`). Изменения доходят до X Swift за 1–2 секунды.
+  - DroverSwitch показывает «X Swift получил прокси из DroverSwitch (N)», только если N > 0. В блоке X Swift выводится «подключён · синхр. ЧЧ:ММ».
+- **Подключение.** X Swift подключается через 3 с после старта браузера, при неудаче повторяет через 12 с, дальше — проверкой раз в 30 с. Если хоста не было (DroverSwitch до 0.2.43), X Swift подключается на ближайшей проверке, как только мост отвечает версией 0.2.43+, без 30-минутной паузы.

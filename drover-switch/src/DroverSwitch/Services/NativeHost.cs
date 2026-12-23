@@ -24,6 +24,7 @@ public static class NativeHost
     private static Stream _out = Stream.Null;
     private static string _origin = "";
     private static int _subscribed;
+    private static volatile bool _autoSync;
 
     public static int Run(string[] args)
     {
@@ -57,7 +58,7 @@ public static class NativeHost
             {
                 "hostPing" => new JsonObject { ["ok"] = true, ["host"] = XSwiftLink.Version },
                 "launch" => await LaunchAsync(),
-                "subscribe" => Subscribe(),
+                "subscribe" => Subscribe(msg),
                 _ => await ForwardAsync(msg, TimeSpan.FromSeconds(20)),
             };
         }
@@ -66,8 +67,9 @@ public static class NativeHost
         Send(reply);
     }
 
-    private static JsonObject Subscribe()
+    private static JsonObject Subscribe(JsonObject msg)
     {
+        _autoSync = msg["autoSync"] is JsonValue v && v.TryGetValue<bool>(out var on) && on;
         if (Interlocked.Exchange(ref _subscribed, 1) == 0)
             _ = Task.Run(WaitLoopAsync);
         return new JsonObject { ["ok"] = true };
@@ -77,9 +79,11 @@ public static class NativeHost
     private static async Task WaitLoopAsync()
     {
         long after = -1;
+        var haveRev = "";
         while (true)
         {
-            var r = await ForwardAsync(new JsonObject { ["type"] = "wait", ["after"] = after }, TimeSpan.FromSeconds(45));
+            var r = await ForwardAsync(new JsonObject { ["type"] = "wait", ["after"] = after, ["autoSync"] = _autoSync, ["haveRev"] = haveRev },
+                TimeSpan.FromSeconds(80));
             if (r["ok"]?.GetValue<bool>() != true)
             {
                 Send(new JsonObject { ["type"] = "gone" });
@@ -87,7 +91,17 @@ public static class NativeHost
             }
             var seq = r["seq"]?.GetValue<long>() ?? after;
             if (r["proxies"] is JsonArray list && list.Count > 0)
-                Send(new JsonObject { ["type"] = "offer", ["seq"] = seq, ["proxies"] = list.DeepClone() });
+            {
+                var auto = r["auto"] is JsonValue a && a.TryGetValue<bool>(out var isAuto) && isAuto;
+                var o = new JsonObject { ["type"] = "offer", ["seq"] = seq, ["proxies"] = list.DeepClone() };
+                if (auto)
+                {
+                    haveRev = r["rev"]?.GetValue<string>() ?? "";
+                    o["auto"] = true;
+                    o["rev"] = haveRev;
+                }
+                Send(o);
+            }
             after = seq;
         }
     }

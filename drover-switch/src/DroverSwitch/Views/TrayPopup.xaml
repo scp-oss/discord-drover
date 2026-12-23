@@ -427,7 +427,7 @@
                         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="7,0,0,0">
                             <TextBlock Text="X Swift" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"
                                        Foreground="{StaticResource TextPrimaryBrush}" />
-                            <TextBlock Text="  прокси в браузере" FontSize="11" VerticalAlignment="Center"
+                            <TextBlock Text="{Binding XSwiftSubtitle}" FontSize="11" VerticalAlignment="Center"
                                        Foreground="{StaticResource TextSecondaryBrush}" />
                         </StackPanel>
                         <ui:ToggleSwitch Grid.Column="2" IsChecked="{Binding XSwiftEnabled}" />
