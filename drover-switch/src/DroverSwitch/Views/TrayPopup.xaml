@@ -434,7 +434,7 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <Viewbox Width="16" Height="16"><Canvas Width="24" Height="24"><Path Style="{StaticResource Ico}" Data="{StaticResource IcoGlobe}" Stroke="#34D399" /></Canvas></Viewbox>
+                        <Image Source="/Resources/xswift-logo.png" Width="18" Height="18" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality" />
                         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="7,0,0,0">
                             <TextBlock Text="X Swift" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"
                                        Foreground="{StaticResource TextPrimaryBrush}" />
