@@ -4,3 +4,7 @@
 полупрозрачным штрихом (как диагональ в S у X Swift). gen2.py → ds2.svg / ds2-sm.svg (толще, для 16–32 px).
 Рендер — headless Chrome 512×512 прозрачный фон, затем ImageMagick: 16/24/32 из ds2-sm, 48–256 из ds2
 → Resources/DroverSwitch.ico; 128 px → Resources/ds-logo.png (обе программы). concept-0.2.39 — прежний DS на blurple.
+
+С 0.2.40 (финал) — gen3.py → ds3.svg / ds3-sm.svg, SVG со слоями bg / D / plank / S (открываются слоями в Illustrator и Inkscape).
+S — векторная обводка буквы из логотипа X Swift (xswift-S/trace.py по tools/logo/blue.png из репо xswift → s_0.80.txt).
+Плашка под S укорочена, её концы спрятаны под концами S. ds2/gen2 — промежуточный вариант.
