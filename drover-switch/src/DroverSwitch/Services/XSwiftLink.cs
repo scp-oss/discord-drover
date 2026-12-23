@@ -32,6 +32,34 @@ public sealed class XSwiftLink
     private readonly Func<string, bool> _askPair;                         // UI thread: origin → allowed?
     private readonly Func<string, string, (string Name, bool Updated)?> _addProxy; // UI thread: label, url
     private readonly SemaphoreSlim _dialog = new(1, 1);
+
+    // «Передать прокси» без браузера: прокси ждут, пока подключённый X Swift их заберёт (/xswift/api/pull).
+    private readonly object _outLock = new();
+    private List<(string Label, string Url, bool Active)> _outbox = new();
+    private long _outSeq;
+    private DateTime _outUntil;
+    private readonly Dictionary<string, long> _pulled = new();   // TokenSha256 → seq, который уже забран
+    /// <summary>Вызывается (не в UI-потоке), когда X Swift забрал отправку: сколько прокси.</summary>
+    public Action<int>? Delivered;
+
+    public bool HasPairings => _settings.XSwiftPairings.Count > 0;
+
+    /// <summary>Кладёт прокси на отправку в X Swift (держатся 10 минут). Возвращает номер отправки.</summary>
+    public long Offer(IEnumerable<(string Label, string Url, bool Active)> proxies)
+    {
+        lock (_outLock)
+        {
+            _outbox = proxies.ToList();
+            _outUntil = DateTime.UtcNow.AddMinutes(10);
+            return ++_outSeq;
+        }
+    }
+
+    /// <summary>Забрал ли какой-нибудь X Swift отправку с этим номером.</summary>
+    public bool WasPulled(long seq)
+    {
+        lock (_outLock) return _pulled.Values.Any(v => v >= seq);
+    }
     private DateTime _deniedUntil = DateTime.MinValue;
 
     public XSwiftLink(AppSettings settings, Action save, Func<int> bridgePort, Func<string, bool> askPair,
@@ -77,6 +105,32 @@ public sealed class XSwiftLink
                 _settings.XSwiftPairings.Remove(paired);
                 _save();
                 return Json(200, new { ok = true });
+
+            case ("POST", "/xswift/api/pull"):
+            {
+                if (paired is null) return Json(401, new { error = "not paired" });
+                List<(string Label, string Url, bool Active)> items;
+                long seq;
+                lock (_outLock)
+                {
+                    var key = paired.TokenSha256 ?? "";
+                    _pulled.TryGetValue(key, out var done);
+                    if (_outSeq == 0 || done >= _outSeq || DateTime.UtcNow > _outUntil)
+                        return Json(200, new { proxies = Array.Empty<object>() });
+                    items = _outbox;
+                    seq = _outSeq;
+                    _pulled[key] = seq;
+                }
+                var k = paired.TokenSha256![..32];
+                var list = items.Select(x => new
+                {
+                    label = x.Label,
+                    token = XSwiftToken.Encrypt(XSwiftToken.FromUrl(x.Url, x.Label), k, withKey: false),
+                    active = x.Active,
+                }).ToList();
+                Delivered?.Invoke(list.Count);
+                return Json(200, new { seq, proxies = list });
+            }
 
             case ("POST", "/xswift/api/proxy"):
             {

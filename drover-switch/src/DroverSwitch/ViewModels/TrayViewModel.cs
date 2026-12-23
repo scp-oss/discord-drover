@@ -9,6 +9,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Threading;
 using DroverSwitch.Models;
 using DroverSwitch.Services;
@@ -308,6 +309,31 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
                 MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
+        // X Swift уже подключён («Подключить» в его настройках) — страница в браузере не нужна:
+        // прокси ждут здесь, X Swift забирает их сам (раз в 30 с и при открытии своего окна).
+        if (XSwiftLinkInstance.HasPairings && !Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))
+        {
+            var activeName = _settings.ActiveProfileName;
+            var items = _settings.Profiles
+                .Where(p => ParsedProxy.Parse(p.ProxyUrl).IsSpecified)
+                .Select(p => (p.Name, p.ProxyUrl, string.Equals(p.Name, activeName, StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+            var seq = XSwiftLinkInstance.Offer(items);
+            NotificationRequested?.Invoke($"Прокси ({items.Count}) ждут X Swift — он заберёт их в течение 30 с " +
+                                          "(сразу — если открыть окно X Swift). Shift+«Передать прокси» — старый способ, через страницу.");
+            if (_settings.ChromeGeminiRegion && SelectedBrowser is { } gb && ChromeRegion.IsGoogleChrome(gb.ExePath) &&
+                !ChromeRegion.IsApplied() && !ChromeRegion.IsRunning())
+                _ = MaintainChromeRegionAsync();
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(TimeSpan.FromSeconds(75));
+                if (!XSwiftLinkInstance.WasPulled(seq))
+                    Application.Current?.Dispatcher.BeginInvoke(() => NotificationRequested?.Invoke(
+                        "X Swift пока не забрал прокси — откройте браузер с X Swift (подождут 10 минут) " +
+                        "или Shift+«Передать прокси», чтобы передать через страницу."));
+            });
+            return;
+        }
         string nonce;
         lock (_xswiftLock)
         {
@@ -341,7 +367,10 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
     // ---- "Синк с X Swift": the extension's calls to /xswift/api (Services/XSwiftLink, docs/xswift-link.md) ----
     private XSwiftLink? _xswiftLink;
     private XSwiftLink XSwiftLinkInstance => _xswiftLink ??= new XSwiftLink(_settings, Save, () => _bridge?.Port ?? _settings.BridgePort,
-        AskXSwiftPair, AddOrUpdateFromXSwift);
+        AskXSwiftPair, AddOrUpdateFromXSwift)
+    {
+        Delivered = n => Application.Current?.Dispatcher.BeginInvoke(() => NotificationRequested?.Invoke($"X Swift принял прокси ({n})."))
+    };
 
     private bool AskXSwiftPair(string origin)
     {
