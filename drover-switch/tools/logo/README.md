@@ -8,3 +8,7 @@
 С 0.2.40 (финал) — gen3.py → ds3.svg / ds3-sm.svg, SVG со слоями bg / D / plank / S (открываются слоями в Illustrator и Inkscape).
 S — векторная обводка буквы из логотипа X Swift (xswift-S/trace.py по tools/logo/blue.png из репо xswift → s_0.80.txt).
 Плашка под S укорочена, её концы спрятаны под концами S. ds2/gen2 — промежуточный вариант.
+
+Photoshop (VM windows на NETH-1, Photoshop 2024 25.12): split.py режет ds3.svg на слои L-<слой>.svg → PNG (Chrome),
+photoshop/ds.jsx собирает ds-logo.psd (слои bg, D, plank, S, rim). Запуск через COM: photoshop/ds.ps1 в интерактивной сессии
+(schtasks /it), файлы в C:\cft\dslogo. Первый запуск может не дождаться старта Photoshop — повторить.
