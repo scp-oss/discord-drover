@@ -33,7 +33,6 @@ def svg(sw_s, sw_d, sm=False):
   <rect width="512" height="512" fill="url(#vig)"/>
   <path d="{D}" fill="none" stroke="url(#ghost)" stroke-width="{sw_d}" stroke-linejoin="round" filter="url(#sh)"/>
   <g filter="url(#sh)">
-    <path d="{S}" fill="none" stroke="#7d93c4" stroke-width="{sw_s}" stroke-linecap="round" stroke-linejoin="round" transform="translate(-5,7)"/>
     <path d="{S}" fill="none" stroke="url(#glass)" stroke-width="{sw_s}" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
   {"" if sm else f'<path d="M340 142 C318 136 292 136 262 136 C222 136 200 150 192 170" fill="none" stroke="#fff" stroke-opacity=".7" stroke-width="10" stroke-linecap="round" filter="url(#b3)"/>'}

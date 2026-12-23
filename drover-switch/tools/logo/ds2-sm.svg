@@ -20,7 +20,6 @@
   <rect width="512" height="512" fill="url(#vig)"/>
   <path d="M110 112 V400 H246 C360 400 418 336 418 256 C418 176 360 112 246 112 Z" fill="none" stroke="url(#ghost)" stroke-width="60" stroke-linejoin="round" filter="url(#sh)"/>
   <g filter="url(#sh)">
-    <path d="M356 150 C334 132 300 126 262 126 C206 126 178 150 178 186 C178 226 214 240 262 252 C318 266 352 280 352 322 C352 362 318 386 258 386 C214 386 184 376 162 358" fill="none" stroke="#7d93c4" stroke-width="80" stroke-linecap="round" stroke-linejoin="round" transform="translate(-5,7)"/>
     <path d="M356 150 C334 132 300 126 262 126 C206 126 178 150 178 186 C178 226 214 240 262 252 C318 266 352 280 352 322 C352 362 318 386 258 386 C214 386 184 376 162 358" fill="none" stroke="url(#glass)" stroke-width="80" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
   
