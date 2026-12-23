@@ -1,6 +1,6 @@
 # Логотип DroverSwitch (DS)
 
-В стиле X Swift: сквиркл, стеклянные буквы DS, фон — цвета Discord (blurple).
-gen.py → ds.svg (большие размеры) и ds-sm.svg (толще штрих, для 16–32 px).
-Рендер — headless Chrome 512×512 с прозрачным фоном, затем ImageMagick:
-16/24/32 из ds-sm, 48–256 из ds → Resources/DroverSwitch.ico; 128 px → Resources/ds-logo.png (обе программы).
+С 0.2.40 — 1:1 стиль логотипа X Swift (синяя схема): тот же фон, белая стеклянная S спереди, D под ней
+полупрозрачным штрихом (как диагональ в S у X Swift). gen2.py → ds2.svg / ds2-sm.svg (толще, для 16–32 px).
+Рендер — headless Chrome 512×512 прозрачный фон, затем ImageMagick: 16/24/32 из ds2-sm, 48–256 из ds2
+→ Resources/DroverSwitch.ico; 128 px → Resources/ds-logo.png (обе программы). concept-0.2.39 — прежний DS на blurple.
