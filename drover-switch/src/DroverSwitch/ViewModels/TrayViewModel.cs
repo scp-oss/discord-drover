@@ -50,6 +50,21 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
+    /// <summary>X Swift через Native Messaging (Services/NativeMessaging): браузер запускает этот же exe как хост,
+    /// хост находит нас по nm.json (порт моста + токен этого запуска).</summary>
+    private void SetupNativeMessaging()
+    {
+        if (_bridge is null) return;
+        try
+        {
+            var token = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+            XSwiftLinkInstance.NmToken = token;
+            NativeMessaging.WriteIpc(_bridge.Port, token);
+            NativeMessaging.Register(_settings.XSwiftPairings.Select(p => p.Origin));
+        }
+        catch { /* останется подключение кнопкой «Подключить» */ }
+    }
+
     /// <summary>What goes into drover.ini for a profile: the bridge for a proxy with a login, the URL itself otherwise.</summary>
     private string IniProxyFor(ProxyProfile profile)
     {
@@ -95,6 +110,7 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
         var isFirstRun = !SettingsStore.Exists();
         _settings = SettingsStore.Load();
         StartBridge();
+        SetupNativeMessaging();
         EnsureDroverInstalledEverywhere();
         if (isFirstRun)
             ImportExistingDroverIniProxyIfAny();
@@ -311,15 +327,16 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
         }
         // X Swift уже подключён («Подключить» в его настройках) — страница в браузере не нужна:
         // прокси ждут здесь, X Swift забирает их сам (раз в 30 с и при открытии своего окна).
-        if (XSwiftLinkInstance.HasPairings && !Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))
+        if (XSwiftLinkInstance.HasLink && !Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))
         {
             var activeName = _settings.ActiveProfileName;
             var items = _settings.Profiles
                 .Where(p => ParsedProxy.Parse(p.ProxyUrl).IsSpecified)
                 .Select(p => (p.Name, p.ProxyUrl, string.Equals(p.Name, activeName, StringComparison.OrdinalIgnoreCase)))
                 .ToList();
+            var instant = XSwiftLinkInstance.NmActive;
             var seq = XSwiftLinkInstance.Offer(items);
-            NotificationRequested?.Invoke($"Прокси ({items.Count}) ждут X Swift — он заберёт их в течение 30 с " +
+            if (!instant) NotificationRequested?.Invoke($"Прокси ({items.Count}) ждут X Swift — он заберёт их в течение 30 с " +
                                           "(сразу — если открыть окно X Swift). Shift+«Передать прокси» — старый способ, через страницу.");
             if (_settings.ChromeGeminiRegion && SelectedBrowser is { } gb && ChromeRegion.IsGoogleChrome(gb.ExePath) &&
                 !ChromeRegion.IsApplied() && !ChromeRegion.IsRunning())
@@ -369,7 +386,8 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
     private XSwiftLink XSwiftLinkInstance => _xswiftLink ??= new XSwiftLink(_settings, Save, () => _bridge?.Port ?? _settings.BridgePort,
         AskXSwiftPair, AddOrUpdateFromXSwift)
     {
-        Delivered = n => Application.Current?.Dispatcher.BeginInvoke(() => NotificationRequested?.Invoke($"X Swift принял прокси ({n})."))
+        Delivered = n => Application.Current?.Dispatcher.BeginInvoke(() => NotificationRequested?.Invoke($"X Swift принял прокси ({n}).")),
+        Paired = () => NativeMessaging.Register(_settings.XSwiftPairings.Select(p => p.Origin)),
     };
 
     private bool AskXSwiftPair(string origin)
@@ -1634,6 +1652,7 @@ public class TrayViewModel : INotifyPropertyChanged, IDisposable
 
     public void Dispose()
     {
+        NativeMessaging.DeleteIpc();
         TgWsService.Stop();
         _timer.Stop();
         _updateCheckTimer.Stop();

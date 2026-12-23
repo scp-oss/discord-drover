@@ -27,6 +27,7 @@ public static class ShellIntegration
         }
         try { Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, throwOnMissingSubKey: false); }
         catch { /* not there */ }
+        NativeMessaging.Unregister();
 
         // Installed copy lives in %AppData%\DroverSwitch (see DroverSwitchSetup). A running exe can't delete
         // itself: a hidden cmd waits a few seconds for this process to exit, then removes the folder.

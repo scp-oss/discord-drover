@@ -33,3 +33,35 @@
 Если X Swift подключён, кнопка «Передать прокси» в DroverSwitch не открывает страницу: прокси ставятся в очередь,
 X Swift забирает их вызовом pull раз в 30 с (chrome.alarms) и при открытии своего попапа. Версия из Drover главнее —
 профиль X Swift с тем же host:port или тем же именем перезаписывается. Shift+«Передать прокси» — старый способ, через страницу.
+
+## Native Messaging (DroverSwitch 0.2.43+, X Swift 1.8.22+)
+
+Основной канал. Кнопка «Подключить» и окно «Разрешить» не нужны: браузер сам проверяет, какое расширение подключается.
+
+```
+X Swift (MV3) ──connectNative('com.droverswitch.host')──► DroverSwitch.exe в режиме хоста (stdio, без окна и трея)
+                                                            │ POST http://127.0.0.1:<мост>/xswift/api/nm
+                                                            │ X-Drover-Nm: <токен этого запуска>, X-Drover-Origin: <расширение>
+                                                            ▼
+                                                     DroverSwitch (трей)
+```
+
+- **Регистрация.** При каждом запуске DroverSwitch пишет манифесты хоста в `%APPDATA%\DroverSwitch\native-messaging\`. Ключи `HKCU\Software\<браузер>\NativeMessagingHosts\com.droverswitch.host` прописываются для Chrome, Chrome for Testing, Chromium, Edge, Яндекса, Brave и Firefox. Ключ Chrome читают также Opera и Vivaldi. Хост — тот же `DroverSwitch.exe`: `Program.Main` узнаёт по аргументам, что его запустил браузер (`chrome-extension://…/` или `<манифест>.json x-swift@xswift.ext`), и не загружает WPF.
+- **Кого пускает браузер.**
+  - Chrome и другие Chromium-браузеры: X Swift из Chrome Web Store (`iimmpokfjcfhckdcnplpfklmfmebpfcf`) и все `chrome-extension://id`, которые подключали кнопкой. Так работают сборки не из магазина: один раз «Подключить», дальше без него.
+  - Firefox и Zen: `x-swift@xswift.ext`.
+- **nm.json** (`%APPDATA%\DroverSwitch\nm.json`) содержит `{port, token, pid, version}`. Файл пишется после старта моста и удаляется при выходе. Токен случайный, новый при каждом запуске. Хост читает файл при каждом запросе.
+- **Сообщения расширения:** `{id, type, …}`. Ответ — тот же `id` и `ok`.
+
+  | type | Что делает |
+  |---|---|
+  | `hostPing` | Отвечает сам хост: `{ok, host}`. |
+  | `status` | `{ok, app, version, api, paired:true, via:"nm", bridge, active, profiles}`. |
+  | `subscribe` | Хост держит у DroverSwitch долгий запрос `wait` (до 25 с) и сразу присылает расширению `{type:"offer", seq, proxies:[{label,url,active}]}`, когда нажали «Передать прокси». |
+  | `ack` | `{seq, count}`: X Swift принял отправку. DroverSwitch показывает «X Swift принял прокси (N)». |
+  | `proxy` | `{label, url}`: добавить или обновить профиль в DroverSwitch (`http://` или `socks5://`). |
+  | `launch` | Запустить DroverSwitch, если он не запущен, через `explorer.exe`, вне задания браузера. Хост ждёт до 35 с. |
+
+  Хост сам присылает `{type:"gone"}` и завершается, когда DroverSwitch закрылся.
+- **X Swift** держит порт открытым, пока DroverSwitch запущен; заодно не засыпает service worker. Пока DroverSwitch не запущен, X Swift не запускает хост: раз в 30 с проверяет мост обычным запросом `status`. Если хоста нет (DroverSwitch старше 0.2.43), X Swift пробует снова через 30 минут, а работает прежний путь через `127.0.0.1` с подключением кнопкой.
+- **«Передать прокси»** без страницы срабатывает, если X Swift на связи по Native Messaging или подключён кнопкой. При Native Messaging прокси приходят за 1–2 секунды.

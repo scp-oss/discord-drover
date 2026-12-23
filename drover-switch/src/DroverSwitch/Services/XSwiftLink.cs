@@ -41,8 +41,20 @@ public sealed class XSwiftLink
     private readonly Dictionary<string, long> _pulled = new();   // TokenSha256 → seq, который уже забран
     /// <summary>Вызывается (не в UI-потоке), когда X Swift забрал отправку: сколько прокси.</summary>
     public Action<int>? Delivered;
+    /// <summary>После нового подключения кнопкой (обновить манифест хоста Native Messaging).</summary>
+    public Action? Paired;
 
     public bool HasPairings => _settings.XSwiftPairings.Count > 0;
+
+    // Native Messaging (Services/NativeHost): токен этого запуска из nm.json; хост держит запрос wait.
+    /// <summary>Токен для хоста Native Messaging (пишется в nm.json при старте моста).</summary>
+    public string? NmToken { get; set; }
+    private TaskCompletionSource _offered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private DateTime _nmSeen;
+    /// <summary>X Swift сейчас на связи через Native Messaging (его хост ждёт отправки).</summary>
+    public bool NmActive => DateTime.UtcNow - _nmSeen < TimeSpan.FromSeconds(60);
+    /// <summary>Есть кому передать прокси без страницы в браузере.</summary>
+    public bool HasLink => HasPairings || NmActive;
 
     /// <summary>Кладёт прокси на отправку в X Swift (держатся 10 минут). Возвращает номер отправки.</summary>
     public long Offer(IEnumerable<(string Label, string Url, bool Active)> proxies)
@@ -51,7 +63,11 @@ public sealed class XSwiftLink
         {
             _outbox = proxies.ToList();
             _outUntil = DateTime.UtcNow.AddMinutes(10);
-            return ++_outSeq;
+            ++_outSeq;
+            var t = _offered;
+            _offered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            t.TrySetResult();
+            return _outSeq;
         }
     }
 
@@ -77,6 +93,8 @@ public sealed class XSwiftLink
 
     public async Task<ProxyBridge.LocalResponse?> HandleAsync(ProxyBridge.LocalRequest r)
     {
+        if (r.Path == "/xswift/api/nm")
+            return r.Method == "POST" ? await HandleNmAsync(r) : Json(405, new { ok = false });
         var origin = r.Header("Origin");
         if (!IsExtensionOrigin(origin) || r.Header("X-XSwift-Api") != "1")
             return Json(403, new { error = "forbidden" });
@@ -147,22 +165,94 @@ public sealed class XSwiftLink
                 var cfg = tok.Length <= 4096 ? XSwiftToken.Decrypt(tok, paired.TokenSha256![..32]) : null;
                 if (cfg is null)
                     return Json(400, new { error = "cannot decrypt" });
-                var label = new string(cfg.Label.Where(c => !char.IsControl(c)).ToArray()).Trim();
-                if (label.Length > 60) label = label[..60];
                 if (cfg.Scheme is not ("http" or "socks5"))
                     return Json(400, new { error = "unsupported proxy" });
-                var url = XSwiftToken.ToUrl(cfg);
-                var p = ParsedProxy.Parse(url);
-                if (!p.IsSpecified)
-                    return Json(400, new { error = "unsupported proxy" });
-                if (p.Host is "127.0.0.1" or "localhost" && p.Port == _bridgePort())
-                    return Json(400, new { error = "that is DroverSwitch's own bridge" });
-                var res = await OnUi(() => _addProxy(label.Length > 0 ? label : $"{p.Host}:{p.Port}", url.Trim()));
-                return res is { } x ? Json(200, new { ok = true, name = x.Name, updated = x.Updated }) : Json(500, new { error = "not added" });
+                return await AddProxyAsync(cfg.Label, XSwiftToken.ToUrl(cfg));
             }
         }
         return Json(404, new { error = "unknown call" });
     }
+
+    private async Task<ProxyBridge.LocalResponse> AddProxyAsync(string rawLabel, string url)
+    {
+        var label = new string((rawLabel ?? "").Where(c => !char.IsControl(c)).ToArray()).Trim();
+        if (label.Length > 60) label = label[..60];
+        var p = ParsedProxy.Parse(url);
+        if (!p.IsSpecified || !(url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || url.StartsWith("socks5://", StringComparison.OrdinalIgnoreCase)))
+            return Json(400, new { ok = false, error = "unsupported proxy" });
+        if (p.Host is "127.0.0.1" or "localhost" && p.Port == _bridgePort())
+            return Json(400, new { ok = false, error = "that is DroverSwitch's own bridge" });
+        var res = await OnUi(() => _addProxy(label.Length > 0 ? label : $"{p.Host}:{p.Port}", url.Trim()));
+        return res is { } x ? Json(200, new { ok = true, name = x.Name, updated = x.Updated }) : Json(500, new { ok = false, error = "not added" });
+    }
+
+    // ---- Native Messaging: запросы от хоста (Services/NativeHost). Расширение проверил браузер по манифесту хоста,
+    // хост — по токену этого запуска из nm.json; подтверждать подключение не нужно. ----
+    private async Task<ProxyBridge.LocalResponse> HandleNmAsync(ProxyBridge.LocalRequest r)
+    {
+        var tok = NmToken;
+        if (tok is null || !CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(r.Header("X-Drover-Nm")), Encoding.ASCII.GetBytes(tok)))
+            return Json(403, new { ok = false, error = "forbidden" });
+        var origin = r.Header("X-Drover-Origin");
+        if (!System.Text.RegularExpressions.Regex.IsMatch(origin, @"\A(chrome-extension://[a-p]{32}|moz:[A-Za-z0-9@._{}-]{1,80})\z"))
+            return Json(403, new { ok = false, error = "bad origin" });
+        JsonElement b;
+        try { using var doc = JsonDocument.Parse(r.Body); b = doc.RootElement.Clone(); }
+        catch { return Json(400, new { ok = false, error = "bad json" }); }
+        string Str(string n) => b.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+        long Num(string n) => b.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var x) ? x : 0;
+        var key = "nm:" + origin;
+        _nmSeen = DateTime.UtcNow;
+        switch (Str("type"))
+        {
+            case "status":
+                return Json(200, new
+                {
+                    ok = true, app = "DroverSwitch", version = Version, api = ApiVersion, paired = true, via = "nm",
+                    bridge = $"http://127.0.0.1:{_bridgePort()}", active = _settings.ActiveProfileName, profiles = _settings.Profiles.Count,
+                });
+
+            case "wait":
+            {
+                var after = b.TryGetProperty("after", out var av) && av.TryGetInt64(out var a0) ? a0 : -1;
+                Task signal;
+                lock (_outLock)
+                {
+                    if (after < 0) after = _pulled.TryGetValue(key, out var d) ? d : 0;
+                    if (_outSeq > after && DateTime.UtcNow <= _outUntil) return NmOffer();
+                    signal = _offered.Task;
+                }
+                await Task.WhenAny(signal, Task.Delay(TimeSpan.FromSeconds(25)));
+                _nmSeen = DateTime.UtcNow;
+                lock (_outLock)
+                    return _outSeq > after && DateTime.UtcNow <= _outUntil ? NmOffer() : Json(200, new { ok = true, seq = after, proxies = Array.Empty<object>() });
+            }
+
+            case "ack":
+            {
+                var seq = Num("seq");
+                lock (_outLock)
+                {
+                    if (seq <= 0 || seq > _outSeq) return Json(400, new { ok = false, error = "bad seq" });
+                    if (_pulled.TryGetValue(key, out var d) && d >= seq) return Json(200, new { ok = true });
+                    _pulled[key] = seq;
+                }
+                Delivered?.Invoke((int)Math.Clamp(Num("count"), 0, 1000));
+                return Json(200, new { ok = true });
+            }
+
+            case "proxy":
+                return await AddProxyAsync(Str("label"), Str("url"));
+        }
+        return Json(404, new { ok = false, error = "unknown call" });
+    }
+
+    // под _outLock
+    private ProxyBridge.LocalResponse NmOffer() => Json(200, new
+    {
+        ok = true, seq = _outSeq,
+        proxies = _outbox.Select(x => new { label = x.Label, url = x.Url, active = x.Active }).ToList(),
+    });
 
     private async Task<ProxyBridge.LocalResponse> PairAsync(string origin)
     {
@@ -184,6 +274,7 @@ public sealed class XSwiftLink
             while (_settings.XSwiftPairings.Count > MaxPairings)
                 _settings.XSwiftPairings.RemoveAt(0);
             _save();
+            try { Paired?.Invoke(); } catch { }
             return Json(200, new { token });
         }
         finally { _dialog.Release(); }
